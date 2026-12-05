@@ -378,6 +378,14 @@ jobs:
                               "date_posted": datetime.now(timezone.utc).isoformat()}
           reopened, _ = repair_historical(sample_state, [already_eligible])
           assert not reopened
+          from iam_review_digest import unread_manual_reviews, confirm_manual_reviews
+          with TemporaryDirectory() as reviewdir:
+              review_file = Path(reviewdir) / "sent_reviews.json"
+              review_pairs = [(uncertain, email_rejection_reasons(uncertain))]
+              assert len(unread_manual_reviews(review_pairs, review_file)) == 1
+              confirm_manual_reviews(review_pairs, review_file)
+              assert unread_manual_reviews(review_pairs, review_file) == []
+          print("PASS | review emails suppress previously reported requisitions")
           print("PASS | separate review tier and conservative historic state repair")
           # Regression: a new official role with an imminent, labelled
           # closing date is actionable even when its posting date is absent.
@@ -458,7 +466,7 @@ jobs:
           # A previously-seen role is still eligible for the daily full-results
           # snapshot; explicit publication age does not exclude an active role.
           from send_email import RESULT_CSV
-          assert RESULT_CSV.name == "uk_iam_results.csv"
+          assert RESULT_CSV.name == "uk_iam_new_results.csv"
           assert email_worthy({**base, "notification_status": "SEEN",
                                "date_posted": "2024-01-10"})
           # Manual-review jobs are no longer excluded solely for age.
@@ -609,12 +617,13 @@ jobs:
           script = Path("iam_daily_delivery.py").read_text()
           workflow = Path(".github/workflows/main.yml").read_text()
           assert 'subprocess.run([sys.executable, "send_email.py"], check=True, env=env)' in script
-          assert '"iam_review_digest.py", "--daily"' not in script
+          assert '"iam_review_digest.py", "--daily"' in script
           assert 'github.event_name == \'schedule\' ||' in workflow
-          assert 'python iam_review_digest.py\n' not in workflow
+          assert "unread_manual_reviews" in Path("iam_review_digest.py").read_text()
           assert not any(line.strip() == '- name: Send weekly discovery heartbeat' for line in workflow.splitlines())
-          assert "delivered_uk_date" in script
-          print("PASS | verified-only daily delivery and UK-day deduplication")
+          assert 'uk_iam_new_results.csv' in script
+          assert 'daily_digest_delivery.json' not in script
+          print("PASS | new-only verified alerts and one-time manual-review alerts")
           PY
 
       - name: Build weekly manual-review digest audit
@@ -623,23 +632,21 @@ jobs:
           set -euo pipefail
           python iam_review_digest.py --audit-only
 
-      # Any of the three scheduled scans can deliver verified daily email.
-      # The dispatcher records one successful delivery set per UK calendar date
-      # in the persistent cached state, preventing repeat alerts after delays.
-      - name: Send daily verified IAM digest
+      # Every scheduled scan can alert newly discovered verified opportunities
+      # and separately report newly observed UK manual-check roles once each.
+      - name: Notify NEW verified and new manual-review IAM jobs
         if: github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-snapshot]'))
         env:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           REPORT_EMAIL: ${{ secrets.REPORT_EMAIL }}
           BREVO_SENDER_EMAIL: ${{ secrets.BREVO_SENDER_EMAIL }}
-          IAM_EMAIL_RESULTS_FILE: "uk_iam_results.csv"
+          IAM_EMAIL_RESULTS_FILE: "uk_iam_new_results.csv"
         shell: bash
         run: |
           set -euo pipefail
           python iam_daily_delivery.py
 
-      # Persist notification state only AFTER the email has been accepted.
-      # Prior emails no longer suppress verified roles in the daily snapshot.
+      # Persist sent-job and sent-review IDs only after successful email steps.
       - name: Save seen-job state
         if: (github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-snapshot]'))) && success()
         uses: actions/cache/save@v4
