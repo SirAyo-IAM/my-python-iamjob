@@ -6932,6 +6932,7 @@ def main() -> None:
         f"rejected={global_audit.get('rejected', 0)}, "
         f"matches={global_audit.get('matches', 0)}"
     )
+    print(brave_usage_summary())
     print(f"✔ Full current CSV saved: {CSV_FILE}")
     print(f"✔ NEW/UPDATED email CSV saved: {NEW_CSV_FILE}")
     print(f"✔ NEW/UPDATED jobs this run: {len(notification_results)}")
