@@ -1461,6 +1461,11 @@ def is_placeholder_location(location: str) -> bool:
     low = re.sub(r"\s+", " ", (location or "").strip().lower())
     if not low:
         return True
+    # Navigation labels on employer home pages are not a job location.
+    # Example observed in repeated Virgin Atlantic alerts:
+    # "Locations Explore our Locations Our Locations United Kingdom United States"
+    if "explore our locations" in low or low.startswith("locations explore"):
+        return True
     return low in PLACEHOLDER_LOCATION_TERMS or any(
         term in low for term in [
             "location city, state, country",
