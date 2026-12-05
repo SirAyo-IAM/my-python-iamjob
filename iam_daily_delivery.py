@@ -1,50 +1,23 @@
 #!/usr/bin/env python3
-"""Send one daily UK IAM digest set after ANY completed scheduled scan.
+"""Deliver only genuinely NEW, verified UK IAM vacancies after each scan.
 
-GitHub schedule events may be delayed or one cron entry may be dropped.
-The first successfully completed schedule run per Europe/London calendar day
-sends only verified jobs; unverified candidates remain in audit artifacts.
-A state marker is written only after the verified-email command succeeds.
+The Hunter's persisted seen-state is the cross-run notification ledger. A
+successful email confirms pending jobs; scans with zero new opportunities
+send no repeat digest. Never mark an empty scan as "delivered" for the day:
+a later scan may discover a new vacancy.
 """
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
-from datetime import datetime
-from pathlib import Path
-from zoneinfo import ZoneInfo
-
-UK_ZONE = ZoneInfo("Europe/London")
-STATE_DIR = Path(os.getenv("IAM_STATE_DIR", ".iam_state"))
-MARKER = STATE_DIR / "daily_digest_delivery.json"
 
 
-def run():
-    today = datetime.now(UK_ZONE).date().isoformat()
-    if MARKER.exists():
-        try:
-            state = json.loads(MARKER.read_text(encoding="utf-8"))
-            if state.get("delivered_uk_date") == today:
-                print(f"DAILY DIGEST | already successfully processed {today}; suppress repeat")
-                return
-        except (ValueError, OSError):
-            print("DAILY DIGEST | invalid marker; retrying rather than skipping")
-
+def run() -> None:
     env = dict(os.environ)
-    env["IAM_EMAIL_RESULTS_FILE"] = "uk_iam_results.csv"
-    # Only verified jobs may be emailed; keep unverified records in audits.
+    env["IAM_EMAIL_RESULTS_FILE"] = "uk_iam_new_results.csv"
+    print("DAILY DISPATCH | only NEW verified vacancies; no repeated snapshots", flush=True)
     subprocess.run([sys.executable, "send_email.py"], check=True, env=env)
-
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    temporary = MARKER.with_suffix(".tmp")
-    temporary.write_text(json.dumps({
-        "delivered_uk_date": today,
-        "completed_at": datetime.now(UK_ZONE).isoformat(),
-    }, indent=2), encoding="utf-8")
-    temporary.replace(MARKER)
-    print(f"DAILY DIGEST | completed delivery set for UK date {today}")
 
 
 if __name__ == "__main__":
