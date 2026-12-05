@@ -142,7 +142,7 @@ def generate_digest(rows, source_audit=None, check_live=False):
             audit_rejections += int(row.get("rejected") or 0)
         except ValueError:
             pass
-    return verified[:MAX_VERIFIED], review[:MAX_REVIEW], counts, audit_rejections
+    return verified[:MAX_VERIFIED], review, counts, audit_rejections
 
 
 def build_html(verified, review, reasons, audit_rejections, daily=False):
@@ -212,7 +212,11 @@ def main():
         return
     daily = "--daily" in sys.argv
     if daily:
-        review = unread_manual_reviews(review)
+        # Filter sent reviews BEFORE applying the email row limit; otherwise
+        # an old first page can permanently starve newly discovered vacancies.
+        review = unread_manual_reviews(review)[:MAX_REVIEW]
+    else:
+        review = review[:MAX_REVIEW]
     if daily and not review:
         print("DAILY REVIEW | no UK-confirmed high-confidence unverified IAM roles; email not sent")
         return
