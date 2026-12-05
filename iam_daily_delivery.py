@@ -18,6 +18,10 @@ def run() -> None:
     env["IAM_EMAIL_RESULTS_FILE"] = "uk_iam_new_results.csv"
     print("DAILY DISPATCH | only NEW verified vacancies; no repeated snapshots", flush=True)
     subprocess.run([sys.executable, "send_email.py"], check=True, env=env)
+    # UK-located high-confidence unverified roles have their own sent-ID ledger,
+    # so a manual-review vacancy is reported only once, not every day.
+    subprocess.run([sys.executable, "iam_review_digest.py", "--daily"],
+                   check=True, env=env)
 
 
 if __name__ == "__main__":
