@@ -171,6 +171,14 @@ jobs:
               "1437240133",
           ):
               assert any(fragment in url for url in DIRECT_JOB_SEEDS), fragment
+          assert any("jobs.lever.co/spotify/d86e7feb" in url for url in DIRECT_JOB_SEEDS)
+          assert any("amazon.jobs/en-gb/jobs/10577615" in url for url in DIRECT_JOB_SEEDS)
+          from uk_iam_hunter import ATS_BOARDS
+          assert ("Spotify", "lever", "spotify") in ATS_BOARDS
+          assert ("Methods", "workable", "methods") in ATS_BOARDS
+          assert ("Cyderes", "lever", "cyderes") in ATS_BOARDS
+          print("PASS | Spotify/Amazon misses and added API sources")
+
           assert any("civilservicejobs.service.gov.uk" in q for q in PRIORITY_OFFICIAL_QUERIES)
           assert any("careers.fitch.group" in q for q in PRIORITY_OFFICIAL_QUERIES)
           from uk_iam_hunter import is_target_job
@@ -496,10 +504,11 @@ jobs:
           MAX_GLOBAL_CANDIDATES: "180"
           MAX_LISTING_LINKS: "80"
           IAM_RECENT_SEARCH_HINT: ""
-          BRAVE_SEARCH_API_KEY: "" # Pause paid Brave requests; retain free search/official discovery
+          BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }} # Optional; free engines remain fallback
           BRAVE_SEARCH_FRESHNESS: ""
-          USE_COMPANY_SEARCH_DISCOVERY: "false"
-          SEARCH_ENGINE_MODE: "light"
+          USE_COMPANY_SEARCH_DISCOVERY: "true"
+          IAM_SEARCH_QUERIES_PER_COMPANY: "2"
+          SEARCH_ENGINE_MODE: "full"
           USE_PLAYWRIGHT: "false"
           IAM_PLAYWRIGHT_BUDGET: "10"
           IAM_STATE_DIR: ".iam_state"
@@ -519,8 +528,8 @@ jobs:
           IAM_JOB_TIMEOUT: "12"
           IAM_MAX_SEARCH_RESULTS: "12"
           IAM_RECENT_SEARCH_HINT: ""
-          SEARCH_ENGINE_MODE: "light"
-          BRAVE_SEARCH_API_KEY: "" # Pause paid Brave requests; retain free search/official discovery
+          SEARCH_ENGINE_MODE: "full"
+          BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }} # Optional; free engines remain fallback
           BRAVE_SEARCH_FRESHNESS: ""
           IAM_STATE_DIR: ".iam_state"
           IAM_STATE_RETENTION_DAYS: "180"
