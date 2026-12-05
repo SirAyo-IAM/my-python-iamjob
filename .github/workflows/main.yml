@@ -269,6 +269,17 @@ jobs:
           assert not email_worthy({**base, "description_verified": "NO"})
           assert not email_worthy({**base, "description_verified": ""})
           assert not email_worthy({**base, "location_status": "UK UNKNOWN"})
+          from uk_iam_hunter import is_placeholder_location, evaluate_uk_location
+          nav_label = "Locations Explore our Locations Our Locations United Kingdom United States"
+          assert is_placeholder_location(nav_label)
+          location_ok, location_reason = evaluate_uk_location(
+              nav_label,
+              "Build identity access controls across applications. Apply today.",
+              "https://careers.virginatlantic.com/jobs/example"
+          )
+          assert not location_ok, location_reason
+          print("PASS | employer navigation is not a confirmed UK job location")
+
           assert not email_worthy({**base, "match_score": "20"})
           assert not email_worthy({**base, "source_method": ""})
           stale = {**base, "date_posted": (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()}
