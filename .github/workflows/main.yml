@@ -554,7 +554,7 @@ jobs:
           MAX_LISTING_LINKS: "80"
           IAM_RECENT_SEARCH_HINT: ""
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }} # Optional; free engines remain fallback
-          IAM_BRAVE_MAX_REQUESTS: "50" # Main discovery: at most 50 paid requests
+          IAM_BRAVE_MAX_REQUESTS: "15" # Main discovery: max 15 requests/run; controlled prepaid budget
           IAM_BRAVE_REQUEST_INTERVAL_SECONDS: "1.1"
           BRAVE_SEARCH_FRESHNESS: ""
           USE_COMPANY_SEARCH_DISCOVERY: "true"
@@ -581,7 +581,7 @@ jobs:
           IAM_RECENT_SEARCH_HINT: ""
           SEARCH_ENGINE_MODE: "full"
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }} # Optional; free engines remain fallback
-          IAM_BRAVE_MAX_REQUESTS: "10" # Priority discovery: at most 10 paid requests
+          IAM_BRAVE_MAX_REQUESTS: "4" # Priority discovery: max 4 requests/run; controlled prepaid budget
           IAM_BRAVE_REQUEST_INTERVAL_SECONDS: "1.1"
           BRAVE_SEARCH_FRESHNESS: ""
           IAM_STATE_DIR: ".iam_state"
