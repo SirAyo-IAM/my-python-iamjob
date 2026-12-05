@@ -16,6 +16,7 @@ on:
       - "iam_state_reconcile.py"
       - ".github/workflows/main.yml"
 
+  # Fast validation on every push; full scans on schedule/manual dispatch.
   # Daily emails are scheduled for 12:00 Europe/London. GitHub Actions
   # scheduling is best-effort, and full discovery may delay delivery.
   # Morning and afternoon scans still collect/audit results.
@@ -31,9 +32,10 @@ on:
       timezone: "Europe/London"
 
 concurrency:
-  # Pushing a code change must not cancel a scheduled email-producing scan.
-  group: uk-iam-hunter-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  # Never cancel a running scan because another commit was pushed.
+  # Push events execute fast validation; schedules/dispatch run full discovery.
+  group: uk-iam-hunter-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   run-python:
@@ -148,6 +150,7 @@ jobs:
           PY
 
       - name: Verify Brave Search API connection without exposing the secret
+        if: github.event_name != 'push'
         env:
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
         shell: bash
@@ -537,6 +540,7 @@ jobs:
           PY
 
       - name: Run UK IAM Hunter V5.4
+        if: github.event_name != 'push'
         env:
           IAM_MIN_SCORE: "75"
           IAM_MAX_WORKERS: "8"
@@ -573,6 +577,7 @@ jobs:
           python uk_iam_hunter.py
 
       - name: Run priority official IAM discovery
+        if: github.event_name != 'push'
         env:
           IAM_MIN_SCORE: "75"
           IAM_SEARCH_TIMEOUT: "8"
@@ -595,12 +600,14 @@ jobs:
           python iam_priority_discovery.py
 
       - name: Evaluate historical missed-IAM benchmark
+        if: github.event_name != 'push'
         shell: bash
         run: |
           set -euo pipefail
           python iam_discovery_benchmark.py
 
       - name: Check V5.4 results
+        if: github.event_name != 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -652,12 +659,14 @@ jobs:
           PY
 
       - name: Safely reopen incident-window unverified records
+        if: github.event_name != 'push'
         shell: bash
         run: |
           set -euo pipefail
           python iam_state_reconcile.py
 
       - name: Upload job results
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: uk-iam-results-v5-4
@@ -673,6 +682,7 @@ jobs:
           retention-days: 14
 
       - name: Audit withheld and email-eligible vacancies
+        if: github.event_name != 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -696,6 +706,7 @@ jobs:
           PY
 
       - name: Build weekly manual-review digest audit
+        if: github.event_name != 'push'
         shell: bash
         run: |
           set -euo pipefail
