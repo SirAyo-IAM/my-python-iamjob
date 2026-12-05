@@ -1226,6 +1226,10 @@ ATS_BOARDS = [
     ("Checkout.com", "greenhouse", "checkoutcom"),
     ("Darktrace", "greenhouse", "darktrace"),
     ("Sophos", "lever", "sophos"),
+    # Structured public ATS feeds bypass poor web-search indexing.
+    ("Spotify", "lever", "spotify"),
+    ("Cyderes", "lever", "cyderes"),
+    ("Methods", "workable", "methods"),
     ("Netcompany", "smartrecruiters", "Netcompany1"),
     ("Man Group", "greenhouse", "mangroup"),
     ("Ebury", "greenhouse", "ebury"),  # Official EU Greenhouse identity-team vacancies
@@ -4851,12 +4855,19 @@ def scan_lever(
                 or {}
             )
 
-            location = str(
-                categories.get(
-                    "location",
-                    "",
-                )
-            )
+            location = str(categories.get("location", "") or "")
+            # Lever multi-office jobs can expose only the first city in
+            # categories.location. Its structured allLocations list carries
+            # additional UK offices (e.g. Stockholm / London).
+            locations = categories.get("allLocations") or job.get("allLocations") or []
+            if isinstance(locations, list):
+                cleaned = [
+                    str(item.get("name", "") if isinstance(item, dict) else item).strip()
+                    for item in locations
+                ]
+                for city in cleaned:
+                    if city and city.casefold() not in location.casefold():
+                        location = f"{location}; {city}" if location else city
 
             url = str(
                 job.get(
