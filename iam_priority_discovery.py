@@ -96,6 +96,8 @@ DIRECT_JOB_SEEDS = [
     "https://careers.postoffice.co.uk/join-us/search-our-jobs/Customer-Identity-Product-Owner-19155",
     # User-reported 3 November misses: discovery inputs, NEVER pre-approved alerts.
     "https://careers.sky.com/jobs/t-R0058030",
+    "https://jobs.lever.co/spotify/d86e7feb-15df-434d-8054-b7fb65010586",
+    "https://www.amazon.jobs/en-gb/jobs/10577615/security-support-engineer-identity-and-access-management",
     "https://fsp.bamboohr.com/careers/257",
     "https://careers.nttdata.com/global/en/job/NTT1GLOBALR149580EXTERNALENGLOBAL/IDAM-PAM-Engineer",
     "https://careers-kingfisher2.icims.com/jobs/160095/identity-governance-platform-engineer/job",
