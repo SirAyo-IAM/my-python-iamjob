@@ -99,6 +99,18 @@ GLOBAL_SEARCH_QUERY_LIMIT = int(os.getenv("GLOBAL_SEARCH_QUERY_LIMIT", "18"))
 MAX_GLOBAL_CANDIDATES = int(os.getenv("MAX_GLOBAL_CANDIDATES", "140"))
 MAX_LISTING_LINKS = int(os.getenv("MAX_LISTING_LINKS", "60"))
 BRAVE_SEARCH_API_KEY = os.getenv("BRAVE_SEARCH_API_KEY", "").strip()
+# Bound paid Brave requests per workflow run. No charges if the key is absent.
+# Serialize requests to avoid 429 responses from per-second plan limits.
+BRAVE_MAX_REQUESTS = max(0, int(os.getenv("IAM_BRAVE_MAX_REQUESTS", "60")))
+BRAVE_REQUEST_INTERVAL_SECONDS = float(os.getenv("IAM_BRAVE_REQUEST_INTERVAL_SECONDS", "1.1"))
+_brave_lock = threading.Lock()
+_brave_stats = {
+    "attempted": 0, "ok": 0, "results": 0, "rate_limited": 0,
+    "auth_error": 0, "quota_error": 0, "other_error": 0, "budget_skipped": 0,
+}
+_brave_last_request_at = 0.0
+_brave_disabled_reason = ""
+
 
 BRAVE_SEARCH_FRESHNESS = os.getenv(
     "BRAVE_SEARCH_FRESHNESS",
@@ -2933,40 +2945,77 @@ def brave_search(
     session: requests.Session,
     query: str,
 ) -> List[str]:
+    """Budgeted Brave search with explicit, secret-safe operational diagnostics.
+
+    Stops further paid requests on authentication, quota, or rate-limit errors,
+    and continues using the free engines. A one-second gap avoids rapidly
+    exhausting per-second allowances on smaller subscriptions.
+    """
+    global _brave_last_request_at, _brave_disabled_reason
     if not BRAVE_SEARCH_API_KEY:
         return []
-
-    try:
-        response = session.get(
-            "https://api.search.brave.com/res/v1/web/search",
-            headers={
-                "Accept": "application/json",
-                "X-Subscription-Token": BRAVE_SEARCH_API_KEY,
-            },
-            params={
-                "q": query,
-                "count": min(MAX_SEARCH_RESULTS, 20),
-                "country": "gb",
-                "search_lang": "en",
-                "safesearch": "moderate",
-                **(
-                    {"freshness": BRAVE_SEARCH_FRESHNESS}
-                    if BRAVE_SEARCH_FRESHNESS in {"pd", "pw", "pm", "py"}
-                    else {}
-                ),
-            },
-            timeout=SEARCH_TIMEOUT,
-        )
-        if response.status_code != 200:
+    with _brave_lock:
+        if _brave_disabled_reason or _brave_stats["attempted"] >= BRAVE_MAX_REQUESTS:
+            _brave_stats["budget_skipped"] += 1
             return []
-        data = response.json()
-        return [
-            str(item.get("url", ""))
-            for item in (data.get("web", {}) or {}).get("results", [])
-            if str(item.get("url", "")).startswith(("http://", "https://"))
-        ][:MAX_SEARCH_RESULTS]
-    except Exception:
-        return []
+        gap = BRAVE_REQUEST_INTERVAL_SECONDS - (time.monotonic() - _brave_last_request_at)
+        if _brave_last_request_at and gap > 0:
+            time.sleep(gap)
+        _brave_stats["attempted"] += 1
+        _brave_last_request_at = time.monotonic()
+        try:
+            response = session.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                headers={
+                    "Accept": "application/json",
+                    "X-Subscription-Token": BRAVE_SEARCH_API_KEY,
+                },
+                params={
+                    "q": query,
+                    "count": min(MAX_SEARCH_RESULTS, 20),
+                    "country": "gb",
+                    "search_lang": "en",
+                    "safesearch": "moderate",
+                    **(
+                        {"freshness": BRAVE_SEARCH_FRESHNESS}
+                        if BRAVE_SEARCH_FRESHNESS in {"pd", "pw", "pm", "py"}
+                        else {}
+                    ),
+                },
+                timeout=SEARCH_TIMEOUT,
+            )
+            if response.status_code in (401, 403):
+                _brave_stats["auth_error"] += 1
+                _brave_disabled_reason = "authentication/permission denied"
+                return []
+            if response.status_code == 429:
+                _brave_stats["rate_limited"] += 1
+                _brave_disabled_reason = "rate limit or quota exceeded"
+                return []
+            if response.status_code != 200:
+                _brave_stats["other_error"] += 1
+                return []
+            data = response.json()
+            found = [
+                str(item.get("url", ""))
+                for item in (data.get("web", {}) or {}).get("results", [])
+                if str(item.get("url", "")).startswith(("http://", "https://"))
+            ][:MAX_SEARCH_RESULTS]
+            _brave_stats["ok"] += 1
+            _brave_stats["results"] += len(found)
+            return found
+        except (requests.RequestException, ValueError, TypeError):
+            _brave_stats["other_error"] += 1
+            return []
+
+
+def brave_usage_summary() -> str:
+    """Report functionality and counters without logging API credentials."""
+    if not BRAVE_SEARCH_API_KEY:
+        return "BRAVE API | disabled: GitHub secret BRAVE_SEARCH_API_KEY missing/empty"
+    stats = " ".join(f"{key}={value}" for key, value in _brave_stats.items())
+    reason = f" stopped={_brave_disabled_reason}" if _brave_disabled_reason else ""
+    return f"BRAVE API | {stats} budget={BRAVE_MAX_REQUESTS}{reason}"
 
 
 def search_urls(
@@ -6665,6 +6714,7 @@ def main() -> None:
     print(f"Global query families: {min(GLOBAL_SEARCH_QUERY_LIMIT, len(GLOBAL_DISCOVERY_QUERIES))}/{len(GLOBAL_DISCOVERY_QUERIES)}")
     print(f"Fresh-search hint: {RECENT_SEARCH_HINT or 'OFF'}")
     print(f"Seen-job state: {SEEN_STATE_FILE}")
+    print(f"Brave API: {'enabled' if BRAVE_SEARCH_API_KEY else 'not configured'} (max {BRAVE_MAX_REQUESTS} requests/run)")
     print("UK scope: UK-wide / Remote / Hybrid / Onsite")
     print("Employment: Permanent-only; contract/fixed-term/temporary/interim excluded")
     print()
