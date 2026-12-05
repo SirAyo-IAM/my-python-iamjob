@@ -26,6 +26,42 @@ AUDIT_FILE = Path(os.getenv("IAM_REVIEW_AUDIT_FILE", "uk_iam_source_audit.csv"))
 MAX_REVIEW = 12
 MAX_VERIFIED = 8
 
+# Daily review entries are reported only once per official requisition;
+# new evidence can later promote the same role to a verified NEW alert.
+REVIEW_HISTORY = Path(os.getenv(
+    "IAM_REVIEW_HISTORY_FILE", ".iam_state/manual_review_sent.json"
+))
+
+
+def review_id(job):
+    from uk_iam_hunter import job_state_identity
+    return str(job.get("state_id") or "").strip() or job_state_identity(job)
+
+
+def unread_manual_reviews(reviews, history_path=None):
+    path = history_path or REVIEW_HISTORY
+    try:
+        sent = set(__import__("json").loads(path.read_text(encoding="utf-8")).get("ids", []))
+    except (OSError, ValueError, TypeError):
+        sent = set()
+    return [(job, reasons) for job, reasons in reviews if review_id(job) not in sent]
+
+
+def confirm_manual_reviews(reviews, history_path=None):
+    import json
+    path = history_path or REVIEW_HISTORY
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        sent = set(stored.get("ids", []))
+    except (OSError, ValueError, TypeError):
+        sent = set()
+    sent.update(review_id(job) for job, _ in reviews)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps({"ids": sorted(sent)}, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
 
 def read_rows(path: Path):
     if not path.exists():
@@ -175,6 +211,8 @@ def main():
     if "--audit-only" in sys.argv:
         return
     daily = "--daily" in sys.argv
+    if daily:
+        review = unread_manual_reviews(review)
     if daily and not review:
         print("DAILY REVIEW | no UK-confirmed high-confidence unverified IAM roles; email not sent")
         return
@@ -187,6 +225,8 @@ def main():
         "tags": ["uk-iam-daily-review" if daily else "uk-iam-weekly-review"],
     }
     ident = send_report(require_env("BREVO_API_KEY"), payload)
+    if daily:
+        confirm_manual_reviews(review)
     print(f"{'Daily' if daily else 'Weekly'} review digest accepted by Brevo: {ident}")
 
 
