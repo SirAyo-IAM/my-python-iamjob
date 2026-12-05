@@ -147,6 +147,34 @@ jobs:
           print("Python dependencies: OK")
           PY
 
+      - name: Verify Brave Search API connection without exposing the secret
+        env:
+          BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import requests
+          key = os.getenv("BRAVE_SEARCH_API_KEY", "").strip()
+          if not key:
+              print("::warning::BRAVE HEALTH | GitHub secret BRAVE_SEARCH_API_KEY absent or empty. Free engines only.")
+          else:
+              try:
+                  response = requests.get(
+                      "https://api.search.brave.com/res/v1/web/search",
+                      headers={"Accept": "application/json", "X-Subscription-Token": key},
+                      params={"q": "site:jobs.lever.co identity London", "country": "gb", "count": 1},
+                      timeout=12,
+                  )
+                  if response.status_code == 200:
+                      results = len((response.json().get("web") or {}).get("results") or [])
+                      print(f"BRAVE HEALTH | HTTP 200 | search results returned={results}")
+                  else:
+                      print(f"::warning::BRAVE HEALTH | HTTP {response.status_code}. Check quota, subscription and permissions.")
+              except (requests.RequestException, ValueError) as exc:
+                  print(f"::warning::BRAVE HEALTH | connectivity or JSON error: {type(exc).__name__}")
+          PY
+
       - name: Run V5.4 regression tests
         shell: bash
         run: |
