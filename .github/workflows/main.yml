@@ -617,7 +617,7 @@ jobs:
             uk_iam_new_results.csv \
             uk_iam_results.json \
             uk_iam_new_results.json \
-            uk_iam_source_audit.csv
+            uk_iam_source_audit.csv \
             iam_discovery_benchmark.json \
             uk_iam_run_log.csv \
             .iam_state/seen_jobs.json
@@ -687,6 +687,20 @@ jobs:
         run: |
           set -euo pipefail
           python send_email.py --audit-only
+
+      - name: Validate results-check shell syntax
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import textwrap
+          workflow = Path(".github/workflows/main.yml").read_text()
+          step = workflow.split("      - name: Check V5.4 results\n", 1)[1]
+          script = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
+          subprocess.run(["bash", "-n"], input=textwrap.dedent(script), text=True, check=True)
+          print("PASS | results-check shell syntax")
+          PY
 
       - name: Verify daily delivery configuration
         shell: bash
