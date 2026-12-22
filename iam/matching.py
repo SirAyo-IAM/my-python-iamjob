@@ -64,7 +64,7 @@ def classify(title, body):
             sentence,
         ):
             continue
-        for action in re.finditer(ACTIONS, sentence, re.I):
+        for action in re.finditer(ACTIONS, sentence, re.IGNORECASE):
             fragment = sentence[max(0, action.start() - 36) : action.end() + 105]
             ds = domains(fragment)
             if not ds:
@@ -102,14 +102,18 @@ def classify(title, body):
 
 
 def verify(r):
+    from providers import AGENCIES
+
     status = validate_source(r)
     if status == "Employer review":
         return status
+    if urlsplit(r["url"]).hostname in AGENCIES - {"www.reed.co.uk"}:
+        return "Agency"
     if has(
         r"\b(on behalf of (?:our|a|an unnamed) client|recruitment consultancy|recruiting on behalf|our end client|our client seeks|for our client|our client has|staffing solutions|our client (?:is|seeks|requires)|recruiting for (?:our|a) client|staffing agency|acting as an employment (?:agency|business))\b",
         r["body"],
     ) or has(
-        r"\b(recruitment|staffing|resourcing|recruiters|hays|lorien|w3global|experis|robert walters|nicoll curtin|tria recruitment|cbs butler|talent smart|experis|keystream group|cyber talent)\b",
+        r"\b(adecco|reed technology|reed specialist|sanderson plc|michael page|la fosse|harvey nash|randstad|robert half|computer futures|recruitment|staffing|resourcing|recruiters|hays|lorien|w3global|experis|robert walters|nicoll curtin|tria recruitment|cbs butler|talent smart|experis|keystream group|cyber talent)\b",
         r["company"],
     ):
         return "Agency"
@@ -202,7 +206,7 @@ def validate_source(r):
 
 def employment(r):
     text = " ".join([r.get("employment", ""), r["title"], r["body"][:650]])
-    ir = re.search(r"\b(inside|outside)\s*IR\s*35\b", text, re.I)
+    ir = re.search(r"\b(inside|outside)\s*IR\s*35\b", text, re.IGNORECASE)
     if ir:
         return "Contract (" + ir[1].lower() + " IR35)"
     for pattern, label in [

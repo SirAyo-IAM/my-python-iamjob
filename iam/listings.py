@@ -6,12 +6,23 @@ import logging
 import os
 import re
 import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 from bs4 import BeautifulSoup
 
+from providers import (
+    AGENCIES,
+    HOST_NAMES,
+    NTT,
+    SEARCHES,
+    index_links,
+    microdata,
+    queries,
+)
 from sources import Client, british, plain, recent
 
 WATCH = "www.itjobswatch.co.uk"
@@ -41,6 +52,8 @@ HOSTS = {
     "www.robertwalters.co.uk",
 }
 QUERIES = (
+    '"Reed Technology" UK IAM OR "privileged access" OR "CyberArk" jobs',
+    '"Adecco" UK IAM OR "privileged access" OR "SailPoint" jobs',
     'site:jobs.service.gov.uk "identity and access" OR "IAM" OR "SailPoint"',
     'site:jobs.service.gov.uk "privileged access" OR "CyberArk" OR "PAM engineer"',
     'UK "IAM Engineer" OR "IAM Analyst" contract OR permanent',
@@ -59,7 +72,8 @@ def allowed(url):
         and not u.fragment
         and not re.search(r"[\s\\]", url)
         and (
-            u.hostname in HOSTS
+            u.hostname in HOST_NAMES
+            or u.hostname in HOSTS
             or re.fullmatch(r"[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com", u.hostname or "")
             is not None
         )
@@ -146,51 +160,213 @@ def workhub(soup, url, now):
     )
 
 
-def structured(soup, url, now):
+def records(soup, host):
     for script in soup.select('script[type="application/ld+json"]'):
         try:
             data = json.loads(script.get_text())
         except ValueError:
             continue
-        entries = data if isinstance(data, list) else data.get("@graph", [data])
-        for x in entries:
-            if not isinstance(x, dict) or x.get("@type") != "JobPosting":
+        for x in data if isinstance(data, list) else [data]:
+            if not isinstance(x, dict):
                 continue
-            if (
-                x.get("validThrough")
-                and x["validThrough"][:10] < now.date().isoformat()
-            ):
+            for record in x.get("@graph") or [x]:
+                if isinstance(record, dict) and record.get("@type") == "JobPosting":
+                    yield record
+    fallback = microdata(soup, host)
+    if fallback:
+        yield fallback
+
+
+def structured(soup, url, now):
+    host = urlsplit(url).hostname
+    for x in records(soup, host):
+        if (
+            x.get("validThrough")
+            and str(x["validThrough"])[:10] < now.date().isoformat()
+        ):
+            continue
+        org = x.get("hiringOrganization")
+        if isinstance(org, dict):
+            org = org.get("name")
+        if host in AGENCIES and host != "www.reed.co.uk":
+            org = HOST_NAMES[host]
+        if not isinstance(org, str) or not org.strip():
+            continue
+        locations = x.get("jobLocation") or []
+        if not isinstance(locations, list):
+            locations = [locations]
+        if host in NTT:
+            label = soup.find("h6", string=lambda t: t and t.strip() == "Location")
+            value = label.parent.select_one(".white") if label else None
+            if value:
+                locations = locations + [
+                    {"address": {"addressLocality": value.get_text(" ", strip=True)}}
+                ]
+        if x.get("jobLocationType") == "TELECOMMUTE":
+            regions = x.get("applicantLocationRequirements") or []
+            for region in regions if isinstance(regions, list) else [regions]:
+                if isinstance(region, dict) and region.get("@type") == "Country":
+                    locations = locations + [
+                        {
+                            "address": {
+                                "addressCountry": region.get("name"),
+                                "addressLocality": "Remote",
+                            }
+                        }
+                    ]
+        uk = []
+        for place in locations:
+            if not isinstance(place, dict):
                 continue
-            locations = x.get("jobLocation", [])
-            for place in locations if isinstance(locations, list) else [locations]:
-                addr = place.get("address", {})
-                country = addr.get("addressCountry", "")
-                if isinstance(country, dict):
-                    country = country.get("name", "")
-                if country and not british(country):
+            addr = place.get("address")
+            if not isinstance(addr, dict):
+                continue
+            country = addr.get("addressCountry") or ""
+            if isinstance(country, dict):
+                country = country.get("name", "")
+            if country == "GBR":
+                country = "GB"
+            if country and not british(country):
+                continue
+            parts = [addr.get("addressLocality"), addr.get("addressRegion"), country]
+            loc = ", ".join(
+                dict.fromkeys(
+                    v
+                    for v in parts
+                    if isinstance(v, str) and v and v.lower() != "unavailable"
+                )
+            )
+            if british(loc) and loc not in uk:
+                uk.append(loc)
+        if uk:
+            item = row(
+                url,
+                x.get("title"),
+                org,
+                " | ".join(uk),
+                plain(x.get("description")),
+                x.get("datePosted"),
+                str(x.get("employmentType", "")),
+                now,
+            )
+            if item:
+                return item
+
+
+def canonical(url):
+    u = urlsplit(url)
+    # Preserve requisition identifiers and remove marketing parameters only.
+    params = [
+        (k, v)
+        for k, v in parse_qsl(u.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_")
+        and k.lower() not in ("src", "source", "gh_src", "jobsource", "trk")
+    ]
+    return urlunsplit((u.scheme, u.netloc, u.path, urlencode(params), ""))
+
+
+def search_index(token):
+    candidates = defaultdict(dict)
+    completed = 0
+    scoped = list(queries())
+    plans = [("", q) for q in QUERIES] + scoped
+    deadline = time.monotonic() + 215
+    for scope, q in plans:
+        if time.monotonic() > deadline:
+            break
+        if not token:
+            logging.warning("Search API not configured")
+            break
+        try:
+            res = requests.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                headers={"X-Subscription-Token": token},
+                timeout=15,
+                allow_redirects=False,
+                params=dict(
+                    q=q, country="gb", freshness="pm" if scope else "pw", count=20
+                ),
+            )
+            if res.status_code != 200:
+                logging.warning("Search API unavailable (%s)", res.status_code)
+                if res.status_code in (401, 402, 403, 429):
+                    break
+                continue
+            results = res.json().get("web", {}).get("results", [])
+            completed += 1
+        except Exception as exc:
+            logging.warning("Search API failed (%s)", type(exc).__name__)
+            continue
+        finally:
+            time.sleep(1.2)
+        accepted = 0
+        for result in results:
+            try:
+                url = canonical(result["url"])
+                host = urlsplit(url).hostname
+                if not allowed(url) or (scope and host != scope.split("/")[0]):
                     continue
-                loc = ", ".join(
-                    filter(
-                        None,
-                        [
-                            addr.get("addressLocality"),
-                            addr.get("addressRegion"),
-                            country,
-                        ],
-                    )
-                )
-                item = row(
-                    url,
-                    x.get("title"),
-                    x["hiringOrganization"]["name"],
-                    loc,
-                    plain(x.get("description")),
-                    x.get("datePosted"),
-                    str(x.get("employmentType", "")),
-                    now,
-                )
-                if item:
-                    return item
+                candidates[host][url] = None
+                accepted += 1
+            except (ValueError, KeyError, TypeError):
+                continue
+        if scope:
+            print("Site search", scope, "candidate links", accepted, flush=True)
+    print("Search queries completed:", completed, "planned:", len(plans), flush=True)
+    if completed < len(plans):
+        print("::warning::Search API coverage incomplete. Check key and quota.")
+    return candidates
+
+
+def scan_host(host, links, now, deadline=None):
+    client = Client()
+    rows = []
+    pages = errors = indexes = 0
+    # Restrict each host to one serial worker with its own robots and rate-limit state.
+    if deadline is None:
+        deadline = time.monotonic() + 520
+    for path in SEARCHES.get(host, ()):
+        if time.monotonic() > deadline or host in client.blocked:
+            break
+        try:
+            doc = BeautifulSoup(
+                client.get("https://" + host + path).content, "html.parser"
+            )
+            indexes += 1
+            for url in index_links(host, doc):
+                links[canonical(url)] = None
+        except Exception:
+            errors += 1
+    for url in list(links)[:40]:
+        if time.monotonic() > deadline:
+            print("::warning::Time budget reached for", host)
+            break
+        try:
+            if not allowed(url) or urlsplit(url).hostname != host:
+                continue
+            soup = BeautifulSoup(client.get(url).content, "html.parser")
+            pages += 1
+            item = (workhub if host == GOV else structured)(soup, url, now)
+            if item:
+                rows.append(item)
+        except Exception:
+            errors += 1
+            if host in client.blocked or (host not in client.rules and not pages):
+                break
+    print(
+        "Public pages",
+        host,
+        "indexes",
+        indexes,
+        "read",
+        pages,
+        "errors",
+        errors,
+        "recent UK",
+        len(rows),
+        flush=True,
+    )
+    return host, rows
 
 
 def extra(now):
@@ -215,50 +391,18 @@ def extra(now):
     if "web:" + WATCH not in feeds:
         feeds["web:" + WATCH] = dict(error="Index unavailable")
     token = os.environ.pop("BRAVE_SEARCH_API_KEY", "")
-    seen = set()
-    count = 0
-    for q in QUERIES:
-        if not token:
-            logging.warning("Search API not configured")
-            break
-        try:
-            res = requests.get(
-                "https://api.search.brave.com/res/v1/web/search",
-                headers={"X-Subscription-Token": token},
-                timeout=15,
-                allow_redirects=False,
-                params=dict(q=q, country="gb", freshness="pw", count=20),
-            )
-            if res.status_code != 200:
-                logging.warning("Search API unavailable (%s)", res.status_code)
-                break
-            results = res.json().get("web", {}).get("results", [])
-            count += 1
-        except Exception as exc:
-            logging.warning("Search API failed (%s)", type(exc).__name__)
-            break
-        time.sleep(1.2)
-        for result in results:
-            try:
-                url = result["url"].split("#")[0]
-                if not allowed(url) or url in seen:
-                    continue
-                seen.add(url)
-                host = urlsplit(url).hostname
-                soup = BeautifulSoup(client.get(url).content, "html.parser")
-                parser = workhub if host == GOV else structured
-                item = parser(soup, url, now)
-                if item:
-                    add(host, [item])
-            except Exception as exc:
-                logging.info("Listing unavailable (%s)", type(exc).__name__)
-    print(
-        "Search queries completed:",
-        count,
-        "eligible links checked:",
-        len(seen),
-        "recent index rows:",
-        feeds["web:" + WATCH].get("total", 0),
-        flush=True,
-    )
+    candidates = search_index(token)
+    for host in SEARCHES:
+        candidates.setdefault(host, {})
+    deadline = time.monotonic() + 520
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        tasks = [
+            pool.submit(scan_host, host, links, now, deadline)
+            for host, links in candidates.items()
+        ]
+        for task in tasks:
+            host, rows = task.result()
+            if rows:
+                add(host, rows)
+    print("Recent index rows:", feeds["web:" + WATCH].get("total", 0), flush=True)
     return feeds
