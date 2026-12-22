@@ -7,3 +7,7 @@ A manual dispatch of this workflow only verifies the saved database and previews
 The history branch stores an authenticated, encrypted SQLite snapshot. The repository secret IAM_STATE_CONFIG holds the key, private scoring settings and previously reported identifiers. Do not replace or delete it without a migration plan. Never upload a plaintext database. An unavailable history, failed pre-send checkpoint or pending delivery stops automatic sends. A pending delivery requires reconciling Brevo transactional logs against the reservation before resuming. Avoid running other copies of the job hunter.
 
 Run Python 3.12 tests from this directory using python -m unittest -q after installing requirements.txt. Tests use simulated email responses and a temporary Git repository.
+
+UK alerts include agency and direct vacancies across permanent, contract, fixed-term and other arrangements. Unknown terms stay eligible. An advertiser is not necessarily the end employer. The seven UK calendar days and saved delivery ledger still apply.
+
+Public IT Jobs Watch topic pages supplement the employer feeds. Only extracted facts are reported. Links point to the vacancy heading on the results page, which may move as listings change. BRAVE_SEARCH_API_KEY enables seven UK searches per run for additional public vacancy pages. Only approved HTTPS hosts with dated UK listings are processed. Search snippets are never treated as publication dates. Check query counts and warnings in Actions for reduced coverage. The digest cannot cover every UK advert.

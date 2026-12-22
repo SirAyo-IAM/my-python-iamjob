@@ -28,12 +28,16 @@ def collect(now):
                 out[key] = dict(error=type(exc).__name__)
         return out
 
-    with ThreadPoolExecutor(3) as pool:
-        return {
+    from listings import extra
+
+    with ThreadPoolExecutor(4) as pool:
+        web = pool.submit(extra, now)
+        feeds = {
             k: v
             for g in pool.map(group, ["ash:", "lv:", "gh:", "wk:"])
             for k, v in g.items()
         }
+        return feeds | web.result()
 
 
 if __name__ == "__main__":

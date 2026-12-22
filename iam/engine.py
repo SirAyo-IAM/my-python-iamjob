@@ -38,6 +38,7 @@ def analyse(db, feeds, now, profile):
         verified=0,
     )
     found = {}
+    summaries = set()
     pending = []
     db.execute("UPDATE jobs SET status='outside window' WHERE posted<?", (cut,))
     for key, data in feeds.items():
@@ -62,13 +63,29 @@ def analyse(db, feeds, now, profile):
                 reason = "Date review"
             else:
                 stats["relevant"] += 1
-            if reason != "Verified":
+            if reason == "Agency":
+                stats["agency"] += 1
+            if reason not in ("Verified", "Agency", "Advertiser"):
                 stats[reason.lower().replace(" ", "_")] += 1
                 db.execute(
                     "INSERT OR IGNORE INTO checks VALUES(?,?,?,?,?)",
                     (ts, key, r["title"], r["url"], reason),
                 )
                 continue
+            if key == "web:www.itjobswatch.co.uk":
+                # Short index previews need explicit identity duties or an identity title.
+                if not classify(r["title"], "") and not re.search(
+                    r"\b(?:identity (?:and |& )?access|identity governance|privileged (?:access|identity)|identity lifecycle|identity management|cyberark|sailpoint|saviynt|iam|idam|pam)\b",
+                    r["body"],
+                    re.I,
+                ):
+                    continue
+                summary = re.sub(r"\W+", " ", r["body"].lower()).strip()
+                sig = (r["title"].casefold(), summary)
+                if len(summary) >= 100 and sig in summaries:
+                    stats["duplicate"] += 1
+                    continue
+                summaries.add(sig)
             result = score(r, cat, profile)
             fp = (
                 re.sub(r"[^a-z0-9]", "", result["Employer"].lower())
@@ -95,7 +112,10 @@ def analyse(db, feeds, now, profile):
             found[ident] = result
             if not old or not old[1]:
                 pending.append(ident)
-    stats["verified"] = len(found)
+    stats["verified"] = sum(
+        x["Verification"] == "Verified direct" for x in found.values()
+    )
+    stats["qualifying"] = len(found)
     stats["new"] = len(pending)
     frame = pd.DataFrame(found.values())
     for col in ("Category", "Seniority"):
@@ -129,16 +149,22 @@ def render(stats, jobs, day):
         if not section:
             body += "<p>None</p>"
         for r in section:
-            body += f"<h3>{esc(r['Title'])} · {esc(r['Employer'])} · {r['Match']}%</h3><table>"
+            label = (
+                "Employer"
+                if r.get("Verification") == "Verified direct"
+                else "Advertiser"
+            )
+            action = (
+                "Find vacancy on IT Jobs Watch"
+                if r.get("Source") == "IT Jobs Watch"
+                else "View vacancy and apply"
+            )
+            body += f"<h3>{esc(r['Title'])} · {label} {esc(r['Employer'])} · {r['Match']}%</h3><table>"
             for k, v in r.items():
                 if k in ("Match", "Title", "Employer", "URL"):
                     continue
                 body += f'<tr><th align="left" valign="top">{esc(k)}</th><td style="padding:4px 12px">{esc(v)}</td></tr>'
-            body += (
-                '</table><p><a href="'
-                + esc(r["URL"])
-                + '">View original vacancy and apply</a></p>'
-            )
+            body += '</table><p><a href="' + esc(r["URL"]) + '">' + action + "</a></p>"
     body += "<h2>Search Statistics</h2>"
     for k, v in stats.items():
         body += f"<p>{esc(k.replace('_', ' ').title())} &nbsp; {esc(v)}</p>"

@@ -71,7 +71,7 @@ def daily():
         stats["failed"],
         "UK listings:",
         stats["uk_in_window"],
-        "new verified:",
+        "new qualifying:",
         len(jobs),
         flush=True,
     )
@@ -84,7 +84,7 @@ def daily():
         if not stats["failed"]:
             db.execute("INSERT INTO delivery VALUES(?,'empty',NULL)", (day,))
         history.save(db)
-        print("No new verified roles. No email sent.")
+        print("No new qualifying roles. No email sent.")
     else:
         api = Brevo(
             os.environ.pop("BREVO_API_KEY"),

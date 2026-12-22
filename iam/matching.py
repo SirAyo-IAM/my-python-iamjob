@@ -102,12 +102,41 @@ def classify(title, body):
 
 
 def verify(r):
+    status = validate_source(r)
+    if status == "Employer review":
+        return status
     if has(
         r"\b(on behalf of (?:our|a|an unnamed) client|recruitment consultancy|recruiting on behalf|our end client|our client seeks|for our client|our client has|staffing solutions|our client (?:is|seeks|requires)|recruiting for (?:our|a) client|staffing agency|acting as an employment (?:agency|business))\b",
         r["body"],
-    ) or has(r"\b(recruitment|staffing|resourcing|recruiters)\b", r["company"]):
+    ) or has(
+        r"\b(recruitment|staffing|resourcing|recruiters|hays|lorien|w3global|experis|robert walters|nicoll curtin|tria recruitment|cbs butler|talent smart|experis|keystream group|cyber talent)\b",
+        r["company"],
+    ):
         return "Agency"
+    return status
+
+
+def validate_source(r):
+    from listings import allowed
+
     key = r["board"]
+    if key.startswith("web:"):
+        url = r["url"]
+        u = urlsplit(url)
+        if (
+            key == "web:" + str(u.hostname)
+            and r["body"].strip()
+            and r["company"].strip()
+            and (
+                allowed(url)
+                or re.fullmatch(
+                    r"https://www[.]itjobswatch[.]co[.]uk/find/[a-zA-Z-]+-jobs-in-UK#job-role-[a-zA-Z0-9-]+",
+                    url,
+                )
+            )
+        ):
+            return "Advertiser"
+        return "Employer review"
     u = urlsplit(r["url"])
     if key not in BOARDS or u.scheme != "https" or u.username or not r["body"].strip():
         return "Employer review"
@@ -124,7 +153,9 @@ def verify(r):
             return "Verified"
         return "Employer review"
     if kind == "gh":
-        if r["company"].strip().lower() != BOARDS[key].lower():
+        if r["company"].strip().lower() != BOARDS[key].lower() and not has(
+            r"\b(recruitment|staffing|resourcing|recruiters)\b", r["company"]
+        ):
             return "Employer review"
         if u.hostname in (
             "boards.greenhouse.io",
@@ -161,7 +192,28 @@ def verify(r):
         and has(re.escape(b), r["body"])
     ):
         return "Verified"
+    if (
+        (kind == "ash" and u.hostname == "jobs.ashbyhq.com")
+        or (kind == "lv" and u.hostname == "jobs.lever.co")
+    ) and u.path.lower().startswith("/" + b.lower() + "/"):
+        return "Advertiser"
     return "Employer review"
+
+
+def employment(r):
+    text = " ".join([r.get("employment", ""), r["title"], r["body"][:650]])
+    ir = re.search(r"\b(inside|outside)\s*IR\s*35\b", text, re.I)
+    if ir:
+        return "Contract (" + ir[1].lower() + " IR35)"
+    for pattern, label in [
+        (r"fixed[- ]term|\bFTC\b", "Fixed-term"),
+        (r"\bcontract(?:or)?\b|day rate|per day|freelance", "Contract"),
+        (r"\btemporary\b", "Temporary"),
+        (r"\bpermanent\b", "Permanent"),
+    ]:
+        if has(pattern, text):
+            return label
+    return "Unspecified"
 
 
 skills = {
@@ -340,12 +392,20 @@ def score(r, cat, p):
         body,
     )
     return dict(
-        Employer=BOARDS[r["board"]],
+        Employer=r["company"] or BOARDS[r["board"]],
         Title=title,
-        Verification="Verified direct",
+        Verification={
+            "Verified": "Verified direct",
+            "Agency": "Recruiter / agency",
+            "Advertiser": "Advertiser listed, hiring employer unconfirmed",
+        }.get(verify(r), "Unconfirmed"),
+        Employment=employment(r),
+        Source="IT Jobs Watch"
+        if r["board"] == "web:www.itjobswatch.co.uk"
+        else urlsplit(r["url"]).hostname,
         Location=loc,
         Arrangement=mode,
-        Salary=salary[0] if salary else "UK salary not identified",
+        Salary=r.get("pay") or (salary[0] if salary else "UK salary not identified"),
         Posted=str(datetime.fromisoformat(r["posted"]).astimezone(UK).date())
         if "T" in r["posted"]
         else r["posted"],
