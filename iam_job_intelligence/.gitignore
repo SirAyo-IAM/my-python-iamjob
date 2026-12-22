@@ -1,0 +1,15 @@
+.env*
+*.sqlite*
+state/
+logs/
+*.log
+*.zip
+*.eml
+*.html
+__pycache__/
+.venv/
+*secret*
+*token*
+*.json
+*.csv
+.pytest_cache/
