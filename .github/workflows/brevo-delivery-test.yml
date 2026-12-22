@@ -1,0 +1,67 @@
+name: Brevo Delivery Test
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: brevo-delivery-test
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main' && github.repository == 'SirAyo-IAM/my-python-iamjob'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify active sender and send one test
+        shell: python
+        env:
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          BREVO_SENDER_EMAIL: ${{ secrets.BREVO_SENDER_EMAIL }}
+          REPORT_EMAIL: ${{ secrets.REPORT_EMAIL }}
+        run: |
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+
+          def stop(reason):
+              sys.exit("::error::" + reason)
+
+          def call(method, path, expected, payload=None):
+              conn = http.client.HTTPSConnection("api.brevo.com", timeout=30)
+              try:
+                  headers = {"api-key": key, "accept": "application/json", "content-type": "application/json"}
+                  conn.request(method, path, body=json.dumps(payload) if payload else None, headers=headers)
+                  response = conn.getresponse()
+                  if response.status != expected:
+                      stop(f"Brevo {method} returned HTTP {response.status}. Check the account and transactional logs.")
+                  return json.loads(response.read())
+              finally:
+                  conn.close()
+
+          try:
+              names = ("BREVO_API_KEY", "BREVO_SENDER_EMAIL", "REPORT_EMAIL")
+              for name in names:
+                  if not os.getenv(name, "").strip():
+                      stop("Missing repository secret " + name)
+              key, sender, recipient = (os.environ[name].strip() for name in names)
+              if not all(re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+", addr) for addr in (sender, recipient)):
+                  stop("Check the sender and recipient address format.")
+              if any(c.isspace() for c in key):
+                  stop("Invalid API key format.")
+              senders = call("GET", "/v3/senders", 200)["senders"]
+              if not any(s.get("active") is True and s.get("email", "").casefold() == sender.casefold() for s in senders):
+                  stop("The configured sender is not active in this Brevo account.")
+              print("Brevo confirmed the configured sender is active.")
+              run = str(int(os.environ["GITHUB_RUN_ID"]))
+              result = call("POST", "/v3/smtp/email", 201, {
+                  "sender": {"name": "UK IAM Job Hunter", "email": sender},
+                  "to": [{"email": recipient}],
+                  "subject": "UK IAM Job Hunter - Brevo delivery test " + run,
+                  "textContent": "This is a one-off delivery test from GitHub Actions via Brevo. Daily reporting remains disabled. Test reference " + run
+              })
+              if not isinstance(result.get("messageId"), str) or not result["messageId"].strip():
+                  stop("No Brevo message ID. Check transactional logs before retrying.")
+              print("Brevo accepted one message. Check the inbox for test reference " + run + ".")
+          except Exception:
+              stop("Test interrupted. Check Brevo transactional logs before retrying.")
