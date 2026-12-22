@@ -1,0 +1,5 @@
+requests==2.34.2
+beautifulsoup4==4.15.0
+pandas==2.2.3
+tzdata==2026.6
+cryptography>=46.0.5,<51

@@ -1,0 +1,68 @@
+name: UK IAM and PAM noon digest
+on:
+  push:
+    branches: [main]
+    paths: ['iam/**', '.github/workflows/iam-noon.yml']
+  schedule:
+    - cron: '37 11 * * *'
+      timezone: Europe/London
+    - cron: '17 12,14 * * *'
+      timezone: Europe/London
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: uk-iam-daily
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'SirAyo-IAM/my-python-iamjob'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -q -r iam/requirements.txt
+      - name: Run regression tests
+        working-directory: iam
+        run: python -m unittest -q
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: iam-encrypted-state
+          path: history
+      - name: Initialise once and verify encrypted history
+        working-directory: iam
+        env:
+          IAM_STATE_CONFIG: ${{ secrets.IAM_STATE_CONFIG }}
+        run: python main.py prepare
+  search:
+    needs: prepare
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -q -r iam/requirements.txt
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: iam-encrypted-state
+          path: history
+      - name: Restore history and search UK employer boards
+        working-directory: iam
+        env:
+          IAM_STATE_CONFIG: ${{ secrets.IAM_STATE_CONFIG }}
+          BREVO_API_KEY: ${{ github.event_name == 'schedule' && secrets.BREVO_API_KEY || '' }}
+          BREVO_SENDER_EMAIL: ${{ github.event_name == 'schedule' && secrets.BREVO_SENDER_EMAIL || '' }}
+          REPORT_EMAIL: ${{ github.event_name == 'schedule' && secrets.REPORT_EMAIL || '' }}
+        run: python main.py search
