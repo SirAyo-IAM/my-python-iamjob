@@ -21,7 +21,7 @@ ACTIONS = r"\b(?:administ\w+|manag(?:e|es|ed|ing)|operat(?:e|es|ed|ing)|oversee\
 
 
 def classify(title, body):
-    title = re.sub(r"\s+", " ", title).strip()
+    title = re.sub(r"[_\s]+", " ", title).strip()
     if has(
         r"\b(?:sales|presales|pre.sales|marketing|recruiter|account executive|business development|physical (?:access|security)|brand identity|graphic designer|product (?:manager|management|owner|director|lead)|head of product|product strategy|product marketing)\b",
         title,
@@ -134,6 +134,14 @@ def validate_source(r):
     from listings import allowed
 
     key = r["board"]
+    if key == "google:jobs":
+        from google_jobs import valid_link
+
+        return (
+            "Advertiser"
+            if valid_link(r["url"]) and r["company"] and r["body"]
+            else "Employer review"
+        )
     if key.startswith("web:"):
         url = r["url"]
         u = urlsplit(url)
@@ -419,7 +427,9 @@ def score(r, cat, p):
             "Advertiser": "Advertiser listed, hiring employer unconfirmed",
         }.get(verify(r), "Unconfirmed"),
         Employment=employment(r),
-        Source="IT Jobs Watch"
+        Source=("Google Jobs via " + urlsplit(r["url"]).hostname)
+        if r["board"] == "google:jobs"
+        else "IT Jobs Watch"
         if r["board"] == "web:www.itjobswatch.co.uk"
         else urlsplit(r["url"]).hostname,
         Location=loc,

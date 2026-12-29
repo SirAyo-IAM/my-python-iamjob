@@ -455,6 +455,9 @@ def pair_earlier(feeds, archive):
 
 
 def extra(now):
+    from google_jobs import BOARD, collect_google
+
+    google = collect_google(now)
     client = Client()
     feeds = {}
 
@@ -490,6 +493,8 @@ def extra(now):
             host, rows = task.result()
             if rows:
                 add(host, rows)
+    if google is not None:
+        feeds[BOARD] = google
     pair_earlier(feeds, [entry for group in archives.values() for entry in group])
     print("Recent index rows:", feeds["web:" + WATCH].get("total", 0), flush=True)
     return feeds

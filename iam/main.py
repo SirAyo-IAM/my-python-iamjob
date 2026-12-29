@@ -84,6 +84,11 @@ def daily():
         stats["relisted"],
         flush=True,
     )
+    print(
+        "Google Jobs in pending digest:",
+        sum(r["Source"].startswith("Google Jobs") for r in jobs.values()),
+        flush=True,
+    )
     if stats["failed"] == stats["boards"]:
         raise RuntimeError("No usable feeds")
     if not send:

@@ -2,7 +2,7 @@ import html
 import json
 import re
 import sqlite3
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -97,6 +97,12 @@ def analyse(db, feeds, now, profile):
                 summaries.add(sig)
             result = score(r, cat, profile)
             result["Identity focus"] = basis
+            if key == "google:jobs":
+                result["Date basis"] = (
+                    "Approximate UK date from Google Jobs ("
+                    + r["age"]
+                    + "). Original publication date unconfirmed."
+                )
             fp = (
                 re.sub(r"[^a-z0-9]", "", result["Employer"].lower())
                 + "|"
@@ -123,6 +129,10 @@ def analyse(db, feeds, now, profile):
                     ident,
                 ),
             ).fetchone()
+            if not old:
+                from google_jobs import cross_source
+
+                old = cross_source(db, result, repost_cut)
             if old:
                 ident = old[0]
             previous = db.execute(
@@ -132,6 +142,18 @@ def analyse(db, feeds, now, profile):
             repeat = bool(
                 previous and not previous[2] and result["Posted"] > max(previous[:2])
             )
+            if (
+                key == "google:jobs"
+                and previous
+                and old
+                and (
+                    old[0] == key + ":" + r["ref"]
+                    or result["Posted"]
+                    <= str((date.fromisoformat(previous[1]) + timedelta(days=1)))
+                )
+            ):
+                # An unchanged card's rounded age can move by a day between runs.
+                repeat = False
             if repeat:
                 result["Earlier posting"] = previous[0]
                 result["First reported"] = previous[1]
