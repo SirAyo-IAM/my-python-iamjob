@@ -105,5 +105,23 @@ class Focus(TestCase):
         api.send.return_value = "test"
         deliver(api, self.db, "2026-12-23", stats, jobs)
         self.now = datetime(2026, 12, 29, 12, tzinfo=UK)
-        self.assertFalse(self.search(ref="456")[1])
+        self.assertFalse(self.search(ref="456", posted="2026-12-23")[1])
+        stats, jobs = self.search(ref="456")
+        self.assertEqual((stats["new"], stats["relisted"]), (0, 1))
+        html = render(stats, jobs, self.now.date())[1]
+        self.assertEqual(html.count("IAM Analyst"), 1)
+        self.assertIn("IAM Analyst", html.split("Recently advertised again")[1])
+        self.assertTrue(self.search(ref="456")[1])
+        deliver(api, self.db, "2026-12-29", stats, jobs)
+        self.now = datetime(2026, 12, 30, 12, tzinfo=UK)
+        self.assertFalse(self.search(ref="789", posted="2026-12-30")[1])
         self.assertTrue(self.search(ref="789", employment="Contract")[1])
+
+    def test_first_alert_can_be_a_relisting(self):
+        stats, jobs = self.search(prior_post="2026-10-24")
+        self.assertEqual(stats["relisted"], 1)
+        api = Mock()
+        api.send.return_value = "accepted"
+        deliver(api, self.db, "2026-12-29", stats, jobs)
+        self.now = datetime(2026, 12, 30, 12, tzinfo=UK)
+        self.assertFalse(self.search(posted="2026-12-30")[1])

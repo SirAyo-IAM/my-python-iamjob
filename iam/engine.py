@@ -24,6 +24,13 @@ def connect(path):
 
 
 def analyse(db, feeds, now, profile):
+    # Also migrate encrypted databases restored directly into memory.
+    db.execute("""CREATE TABLE IF NOT EXISTS relistings(
+        job_id TEXT PRIMARY KEY, first_posted TEXT NOT NULL, first_sent TEXT NOT NULL,
+        repeat_sent TEXT)""")
+    db.execute("""INSERT OR IGNORE INTO relistings(job_id,first_posted,first_sent)
+        SELECT id,posted,sent FROM jobs WHERE sent IS NOT NULL AND posted IS NOT NULL
+        AND status!='excluded' AND report!='{}'""")
     ts = now.isoformat()
     cut = str(now.date() - timedelta(days=6))
     repost_cut = str(now.date() - timedelta(days=30))
@@ -53,7 +60,9 @@ def analyse(db, feeds, now, profile):
             "UPDATE jobs SET status='not seen' WHERE board=? AND status='active'",
             (key,),
         )
-        for r in data["rows"]:
+        for r in sorted(
+            data["rows"], key=lambda x: x.get("posted") or "", reverse=True
+        ):
             if r["posted"] and not recent(r["posted"], now):
                 continue
             if r["posted"]:
@@ -116,22 +125,36 @@ def analyse(db, feeds, now, profile):
             ).fetchone()
             if old:
                 ident = old[0]
+            previous = db.execute(
+                "SELECT first_posted,first_sent,repeat_sent FROM relistings WHERE job_id=?",
+                (ident,),
+            ).fetchone()
+            repeat = bool(
+                previous and not previous[2] and result["Posted"] > max(previous[:2])
+            )
+            if repeat:
+                result["Earlier posting"] = previous[0]
+                result["First reported"] = previous[1]
+            elif not previous and r.get("prior_post") and r["prior_post"] < cut:
+                result["Earlier posting"] = r["prior_post"]
             if ident in found:
                 stats["duplicate"] += 1
-                continue
+                if found[ident]["Posted"] >= result["Posted"]:
+                    continue
             db.execute(
                 """INSERT INTO jobs VALUES(?,?,?,?,?,'active',?,NULL,?)
                 ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,status='active',report=excluded.report,posted=excluded.posted,board=excluded.board""",
                 (ident, key, fp, ts, ts, result["Posted"], json.dumps(result)),
             )
             found[ident] = result
-            if not old or not old[1]:
+            if (not old or not old[1] or repeat) and ident not in pending:
                 pending.append(ident)
     stats["verified"] = sum(
         x["Verification"] == "Verified direct" for x in found.values()
     )
     stats["qualifying"] = len(found)
-    stats["new"] = len(pending)
+    stats["relisted"] = sum("Earlier posting" in found[k] for k in pending)
+    stats["new"] = len(pending) - stats["relisted"]
     frame = pd.DataFrame(found.values())
     for col in ("Category", "Seniority"):
         stats[col] = frame[col].value_counts().to_dict() if len(frame) else {}
@@ -158,9 +181,17 @@ def render(stats, jobs, day):
         ("Excellent Matches", 80, 101),
         ("Good Matches", 60, 80),
         ("Other Relevant Opportunities", 0, 60),
+        ("Recently advertised again", 0, 101),
     ]:
+        repeat = name == "Recently advertised again"
+        if repeat and not any("Earlier posting" in r for r in jobs.values()):
+            continue
         body += '<h2 style="color:#006963">' + name + "</h2>"
-        section = [r for r in jobs.values() if lo <= r["Match"] < hi]
+        section = [
+            r
+            for r in jobs.values()
+            if lo <= r["Match"] < hi and ("Earlier posting" in r) == repeat
+        ]
         if not section:
             body += "<p>None</p>"
         for r in section:

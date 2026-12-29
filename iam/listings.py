@@ -8,7 +8,7 @@ import re
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
@@ -36,11 +36,25 @@ TOPICS = (
     "Privileged-Access-Management",
     "IDAM",
     "Okta",
+    "Privileged-Access",
+    "Identity-Governance",
+    "Identity-and-Access-Management",
+    "CyberArk-Engineer",
+    "Entra-ID",
 )
 HOSTS = {
     GOV,
     "www.accenture.com",
     "careers.ba.com",
+    "www.jobleads.com",
+    "www.learn4good.com",
+    "contractfeed.co.uk",
+    "candidatesubmission.sysgroup.com",
+    "www.talan.com",
+    "cybernorth.biz",
+    "evoportaluk.tracker-rms.com",
+    "apply.careers.hsbc.com",
+    "portal.careers.hsbc.com",
     "jobs.smartrecruiters.com",
     "job-boards.greenhouse.io",
     "job-boards.eu.greenhouse.io",
@@ -52,6 +66,16 @@ HOSTS = {
     "www.robertwalters.co.uk",
 }
 QUERIES = (
+    'site:uk.linkedin.com/jobs/view "CyberArk" OR "PAM Engineer"',
+    'site:uk.linkedin.com/jobs/view "IAM Analyst" OR "IAM Engineer" OR "SailPoint"',
+    'site:uk.linkedin.com/jobs/view "PAM Analyst" OR "privileged access management"',
+    'site:jobs.smartrecruiters.com London "PAM" OR "CyberArk" OR "identity governance"',
+    'site:myworkdayjobs.com UK "CyberArk" OR "PAM Engineer" OR "IAM Security Engineer"',
+    'site:jobleads.com/gb/job "CyberArk" OR "PAM Engineer"',
+    'site:learn4good.com/jobs "CyberArk" UK',
+    'UK "CyberArk Architect" OR "CyberArk Engineer" jobs',
+    'UK "PAM Analyst" OR "PAM Consultant" jobs',
+    'UK "SailPoint Engineering Lead" OR "IAM Governance Analyst" jobs',
     '"Reed Technology" UK IAM OR "privileged access" OR "CyberArk" jobs',
     '"Adecco" UK IAM OR "privileged access" OR "SailPoint" jobs',
     'site:jobs.service.gov.uk "identity and access" OR "IAM" OR "SailPoint"',
@@ -177,7 +201,7 @@ def records(soup, host):
         yield fallback
 
 
-def structured(soup, url, now):
+def structured(soup, url, now, archive=None):
     host = urlsplit(url).hostname
     for x in records(soup, host):
         if (
@@ -251,6 +275,10 @@ def structured(soup, url, now):
             )
             if item:
                 return item
+            if archive is not None and x.get("datePosted") and x.get("title"):
+                day = datetime.fromisoformat(x["datePosted"]).date()
+                if 7 <= (now.date() - day).days <= 365:
+                    archive.append((org, x["title"], uk, day.isoformat()))
 
 
 def canonical(url):
@@ -271,6 +299,7 @@ def search_index(token):
     scoped = list(queries())
     plans = [("", q) for q in QUERIES] + scoped
     deadline = time.monotonic() + 215
+    followups = set()
     for scope, q in plans:
         if time.monotonic() > deadline:
             break
@@ -304,6 +333,24 @@ def search_index(token):
             try:
                 url = canonical(result["url"])
                 host = urlsplit(url).hostname
+                # Public search results provide leads only. Never fetch LinkedIn pages.
+                if host in ("uk.linkedin.com", "www.linkedin.com") and urlsplit(
+                    url
+                ).path.startswith("/jobs/view/"):
+                    lead = plain(result.get("title", "")).split("|")[0].split(" — ")[0]
+                    if (
+                        len(followups) < 6
+                        and lead not in followups
+                        and re.search(
+                            r"\b(?:IAM|PAM|SailPoint|CyberArk|IDAM|privileged access|identity governance)\b",
+                            lead,
+                            re.I,
+                        )
+                        and re.fullmatch(r"[\w &(),./+–’'-]{8,140}", lead)
+                    ):
+                        followups.add(lead)
+                        plans.append(("", lead + " UK vacancy -site:linkedin.com"))
+                    continue
                 if not allowed(url) or (scope and host != scope.split("/")[0]):
                     continue
                 candidates[host][url] = None
@@ -312,13 +359,14 @@ def search_index(token):
                 continue
         if scope:
             print("Site search", scope, "candidate links", accepted, flush=True)
+    print("Indexed job title follow-ups:", len(followups), flush=True)
     print("Search queries completed:", completed, "planned:", len(plans), flush=True)
     if completed < len(plans):
         print("::warning::Search API coverage incomplete. Check key and quota.")
     return candidates
 
 
-def scan_host(host, links, now, deadline=None):
+def scan_host(host, links, now, deadline=None, archive=None):
     client = Client()
     rows = []
     pages = errors = indexes = 0
@@ -346,7 +394,11 @@ def scan_host(host, links, now, deadline=None):
                 continue
             soup = BeautifulSoup(client.get(url).content, "html.parser")
             pages += 1
-            item = (workhub if host == GOV else structured)(soup, url, now)
+            item = (
+                workhub(soup, url, now)
+                if host == GOV
+                else structured(soup, url, now, archive)
+            )
             if item:
                 rows.append(item)
         except Exception:
@@ -367,6 +419,39 @@ def scan_host(host, links, now, deadline=None):
         flush=True,
     )
     return host, rows
+
+
+def pair_earlier(feeds, archive):
+    # Older pages can corroborate an advert but can never create an alert.
+    def identity(org, title, location):
+        org = re.sub(r"\s+(?:plc|ltd|limited)$", "", org.strip().casefold())
+        return (
+            org,
+            re.sub(r"\W+", " ", title.casefold()).strip(),
+            location.split(",")[0].strip().casefold(),
+        )
+
+    old = {}
+    for org, title, places, day in archive:
+        for place in places:
+            key = identity(org, title, place)
+            if key[-1] not in (
+                "",
+                "gb",
+                "uk",
+                "united kingdom",
+                "remote",
+                "england",
+                "wales",
+                "scotland",
+                "northern ireland",
+            ):
+                old[key] = max(day, old.get(key, ""))
+    for feed in feeds.values():
+        for item in feed.get("rows", []):
+            key = identity(item["company"], item["title"], item["location"])
+            if key in old:
+                item["prior_post"] = old[key]
 
 
 def extra(now):
@@ -395,14 +480,16 @@ def extra(now):
     for host in SEARCHES:
         candidates.setdefault(host, {})
     deadline = time.monotonic() + 520
+    archives = {host: [] for host in candidates}
     with ThreadPoolExecutor(max_workers=8) as pool:
         tasks = [
-            pool.submit(scan_host, host, links, now, deadline)
+            pool.submit(scan_host, host, links, now, deadline, archives[host])
             for host, links in candidates.items()
         ]
         for task in tasks:
             host, rows = task.result()
             if rows:
                 add(host, rows)
+    pair_earlier(feeds, [entry for group in archives.values() for entry in group])
     print("Recent index rows:", feeds["web:" + WATCH].get("total", 0), flush=True)
     return feeds

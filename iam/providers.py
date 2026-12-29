@@ -100,7 +100,7 @@ def index_links(host, soup):
 
 def microdata(soup, host):
     """Convert public HTML JobPosting properties to the same shape as JSON-LD."""
-    if host not in HOST_NAMES:
+    if host not in HOST_NAMES and host != "jobs.smartrecruiters.com":
         return None
 
     def field(key):
@@ -111,6 +111,12 @@ def microdata(soup, host):
             else ""
         )
 
+    employer = HOST_NAMES.get(host)
+    if host == "jobs.smartrecruiters.com":
+        node = soup.select_one('[itemprop="hiringOrganization"] [itemprop="name"]')
+        if not node:
+            return None
+        employer = node.get("content") or node.get_text(" ", strip=True)
     stamp = field("datePosted")
     if not stamp or not field("title") or not field("description"):
         return None
@@ -152,6 +158,6 @@ def microdata(soup, host):
         "description": field("description"),
         "employmentType": kind,
         "validThrough": field("validThrough"),
-        "hiringOrganization": HOST_NAMES[host],
+        "hiringOrganization": employer,
         "jobLocation": locations,
     }

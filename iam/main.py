@@ -33,6 +33,13 @@ def deliver(api, db, day, stats, jobs, checkpoint=None):
         checkpoint(db)
     receipt = api.send(subject, body)
     db.executemany("UPDATE jobs SET sent=? WHERE id=?", [(day, key) for key in jobs])
+    for key, job in jobs.items():
+        if "Earlier posting" in job:
+            db.execute(
+                """INSERT INTO relistings(job_id,first_posted,first_sent,repeat_sent)
+                VALUES(?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET repeat_sent=excluded.repeat_sent""",
+                (key, job["Earlier posting"], day, day),
+            )
     db.execute("UPDATE delivery SET state='sent',receipt=? WHERE day=?", (receipt, day))
     db.commit()
     if checkpoint:
@@ -72,7 +79,9 @@ def daily():
         "UK listings:",
         stats["uk_in_window"],
         "new qualifying:",
-        len(jobs),
+        stats["new"],
+        "recently advertised again:",
+        stats["relisted"],
         flush=True,
     )
     if stats["failed"] == stats["boards"]:

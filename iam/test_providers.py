@@ -130,3 +130,25 @@ class ProviderTests(unittest.TestCase):
         )
         self.assertEqual(verify(item), "Agency")
         self.assertEqual(item["company"], "Adecco")
+
+    def test_indexed_linkedin_discovery_only(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "web": {
+                "results": [
+                    {
+                        "url": "https://uk.linkedin.com/jobs/view/123",
+                        "title": "IAM Engineer at Example | LinkedIn",
+                    }
+                ]
+            }
+        }
+        with (
+            patch("listings.requests.get", return_value=response) as req,
+            patch("listings.time.sleep"),
+            patch("builtins.print"),
+        ):
+            hits = search_index("mock")
+            self.assertFalse(hits)
+            self.assertEqual(req.call_count, len(SITES) + len(QUERIES) + 1)
+            self.assertIn("-site:linkedin.com", req.call_args.kwargs["params"]["q"])

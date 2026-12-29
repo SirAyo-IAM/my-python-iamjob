@@ -80,3 +80,50 @@ class Listings(unittest.TestCase):
                 self.now,
             )
         )
+
+    def test_smartrecruiters(self):
+        html = """<div itemprop="hiringOrganization"><meta itemprop="name" content="Example"></div>
+          <h1 itemprop="title">PAM Consultant</h1><meta itemprop="datePosted" content="2026-12-21T12:00:00Z">
+          <div itemprop="address"><meta itemprop="addressCountry" content="United Kingdom">
+          <meta itemprop="addressLocality" content="London"></div>
+          <div itemprop="description">Support PAM.</div>"""
+        archive = []
+        url = "https://jobs.smartrecruiters.com/Example/123"
+        self.assertEqual(
+            structured(BeautifulSoup(html, "html.parser"), url, self.now)["company"],
+            "Example",
+        )
+        self.assertIsNone(
+            structured(
+                BeautifulSoup(html.replace("12-21", "11-21"), "html.parser"),
+                url,
+                self.now,
+                archive,
+            )
+        )
+        self.assertEqual(
+            archive,
+            [("Example", "PAM Consultant", ["London, United Kingdom"], "2026-11-21")],
+        )
+
+    def test_prior_date(self):
+        from listings import pair_earlier
+
+        item = dict(
+            company="Example PLC", title="CyberArk Engineer", location="London, UK"
+        )
+        other = item | dict(location="Leeds")
+        feed = {"test": {"rows": [item, other]}}
+        pair_earlier(
+            feed,
+            [
+                (
+                    "Example",
+                    "CyberArk Engineer",
+                    ["London, United Kingdom"],
+                    "2026-12-01",
+                )
+            ],
+        )
+        self.assertEqual(item["prior_post"], "2026-12-01")
+        self.assertNotIn("prior_post", other)
