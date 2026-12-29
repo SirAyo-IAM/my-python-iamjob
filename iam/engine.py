@@ -8,6 +8,7 @@ import pandas as pd
 
 from matching import classify, score, verify
 from sources import recent
+from relevance import evidence
 
 
 def connect(path):
@@ -25,12 +26,14 @@ def connect(path):
 def analyse(db, feeds, now, profile):
     ts = now.isoformat()
     cut = str(now.date() - timedelta(days=6))
+    repost_cut = str(now.date() - timedelta(days=30))
     stats = dict(
         boards=len(feeds),
         failed=0,
         advert_rows=0,
         uk_in_window=0,
         relevant=0,
+        insufficient_focus=0,
         agency=0,
         employer_review=0,
         date_review=0,
@@ -58,6 +61,10 @@ def analyse(db, feeds, now, profile):
             cat = classify(r["title"], r["body"])
             if not cat:
                 continue
+            basis = evidence(r["title"], r["body"], key == "web:www.itjobswatch.co.uk")
+            if not basis:
+                stats["insufficient_focus"] += 1
+                continue
             reason = verify(r)
             if not r["posted"]:
                 reason = "Date review"
@@ -73,13 +80,6 @@ def analyse(db, feeds, now, profile):
                 )
                 continue
             if key == "web:www.itjobswatch.co.uk":
-                # Short index previews need explicit identity duties or an identity title.
-                if not classify(r["title"], "") and not re.search(
-                    r"\b(?:identity (?:and |& )?access|identity governance|privileged (?:access|identity)|identity lifecycle|identity management|cyberark|sailpoint|saviynt|iam|idam|pam)\b",
-                    r["body"],
-                    re.I,
-                ):
-                    continue
                 summary = re.sub(r"\W+", " ", r["body"].lower()).strip()
                 sig = (r["title"].casefold(), summary)
                 if len(summary) >= 100 and sig in summaries:
@@ -87,6 +87,7 @@ def analyse(db, feeds, now, profile):
                     continue
                 summaries.add(sig)
             result = score(r, cat, profile)
+            result["Identity focus"] = basis
             fp = (
                 re.sub(r"[^a-z0-9]", "", result["Employer"].lower())
                 + "|"
@@ -96,8 +97,22 @@ def analyse(db, feeds, now, profile):
             )
             ident = key + ":" + r["ref"]
             old = db.execute(
-                "SELECT id,sent FROM jobs WHERE id=? OR (fingerprint=? AND posted>=?) ORDER BY id=? DESC LIMIT 1",
-                (ident, fp, cut, ident),
+                """SELECT id,sent FROM jobs
+                   WHERE id=? OR (fingerprint=?
+                     AND (posted>=? OR (sent>=? AND board=?))
+                     AND json_extract(report,'$.Employment')=?
+                     AND json_extract(report,'$.Salary')=?)
+                   ORDER BY (sent IS NOT NULL) DESC, id=? DESC LIMIT 1""",
+                (
+                    ident,
+                    fp,
+                    cut,
+                    repost_cut,
+                    key,
+                    result["Employment"],
+                    result["Salary"],
+                    ident,
+                ),
             ).fetchone()
             if old:
                 ident = old[0]

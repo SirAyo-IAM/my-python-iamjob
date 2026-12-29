@@ -14,7 +14,7 @@ def has(pattern, text):
 DOMAINS = {
     "IGA": r"iga|sailpoint|identityiq|saviynt|identity governance|access governance|access (?:reviews?|certification|recertification)|entitlement management|identity lifecycle|joiners?[ ,/–-]+movers?[ ,/–-]+leavers?|jml|segregation of duties",
     "PAM": r"pam|privileged (?:access|account|identity|session)s?|cyberark|beyondtrust|delinea|password vaulting|privilege elevation|privileged access management",
-    "IAM": r"iam|idam|ciam|identity (?:and |& )?access|identity (?:management|administration|operations|provisioning|services|security|engineer|analyst|administrator|architect|specialist)|access (?:management|administration|provisioning)|(?:identity|user|account) (?:de)?provisioning|workforce identity|access requests?",
+    "IAM": r"iam|idam|ciam|identity (?:and |& )?access|identity (?:consultant|management|administration|operations|provisioning|services|security|engineer|analyst|administrator|architect|specialist)|access (?:management|administration|provisioning)|(?:identity|user|account) (?:de)?provisioning|workforce identity|access requests?",
     "Related": r"active directory|directory services|azure ad|entra (?:id|connect)|conditional access|okta|adfs|ad fs|sso|single sign.on|mfa|scim|rbac|authentication|multi.factor authentication",
 }
 ACTIONS = r"\b(?:administ\w+|manag(?:e|es|ed|ing)|operat(?:e|es|ed|ing)|oversee\w*|implement\w*|deploy\w*|configur\w+|troubleshoot\w*|maintain\w*|support(?:ing|ed|s)?|provision(?:ing|ed)?|deprovision\w*|automate\w*|govern(?:ing|s|ed)?|deliver(?:ing|ed)?|integrat\w+|enforc\w+|review(?:ing|ed)?|revoke\w*|own(?:s|ing|ed)?|lead(?:s|ing)?|audit(?:ing|s|ed)?|monitor\w*|design(?:ing|ed)?)\b"
@@ -44,6 +44,16 @@ def classify(title, body):
         r"\b(?:sailpoint|identityiq|saviynt|cyberark|delinea|beyondtrust|okta|entra id|active directory|iga|pam|iam|idam)\b",
         title,
     )
+    if (
+        platform
+        and dedicated
+        and has(r"\bdeveloper\b", title)
+        and not has(
+            r"\b(software|full.stack|front.end|back.end|mobile|application developer|product)\b",
+            title,
+        )
+    ):
+        return dedicated[0]
     if software and not platform:
         return None
     if (
@@ -268,6 +278,7 @@ def score(r, cat, p):
     title = r["title"]
     body = r["body"]
     loc = r["location"]
+    level_title = re.sub(r"microsoft identity manager", "MIM", title, flags=re.I)
     level = next(
         (
             v
@@ -279,7 +290,7 @@ def score(r, cat, p):
                 ("Senior", "senior|sr"),
                 ("Entry", "junior|trainee|graduate|apprentice|intern|entry"),
             ]
-            if has(r"\b(" + pat + r")\b", title)
+            if has(r"\b(" + pat + r")\b", level_title)
         ),
         "Unspecified",
     )
@@ -361,9 +372,11 @@ def score(r, cat, p):
         "infrastructure|service desk|endpoint|troubleshoot|windows server|hybrid identity|access requests|provisioning",
         body,
     )
+    # A one-skill snippet is too little evidence to award the full technical score.
+    support = min(1.0, len(req) / 3)
     points = {
         "relevance": 20 if cat != "Related" else 14,
-        "technical": round(45 * ratio),
+        "technical": round(45 * ratio * support),
         "transfer": 10 if transfer else 0,
         "level": {
             "Management": 2,
@@ -383,6 +396,8 @@ def score(r, cat, p):
         "requirements": -penalty,
     }
     why = []
+    if support < 1:
+        why.append("Limited skills evidence in the advert")
     if hit:
         why.append("Hands-on overlap with " + ", ".join(hit))
     if partial:
