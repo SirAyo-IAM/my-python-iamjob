@@ -20,7 +20,7 @@ ADJACENT = re.compile(
     re.I,
 )
 MIXED = re.compile(
-    r"\b(?:pki|cryptography|devops|software|full stack|site reliability|data protection|compliance|workplace|endpoint|service desk|network|infrastructure|cloud platform|sales|pre sales|solutions engineer)\b",
+    r"\b(?:ai platform|pki|cryptography|devops|software|full stack|site reliability|data protection|compliance|workplace|endpoint|service desk|network|infrastructure|cloud platform|sales|pre sales|solutions engineer)\b",
     re.I,
 )
 NON_IDENTITY = re.compile(
@@ -36,7 +36,7 @@ TASKS = {
     "Identity administration": r"(?:iam platform|identity platform|access requests?|user permissions|group memberships?|account lifecycle|identity governance|identity and access management)",
 }
 ACTION = re.compile(
-    r"\b(?:administer|manage|operate|own|design|engineer|build|implement|configure|integrate|maintain|automate|troubleshoot|support|deliver|develop|enforce|monitor|review|run|perform|revoke|provision)(?:s|d|ed|ing)?\b",
+    r"\b(?:administer|manag|operat|own|design|build|implement|configur|integrat|maintain|automat|troubleshoot|support|deliver|develop|enforc|monitor|review|run|perform|revok|provision|deploy|onboard|deprovision|govern|optimis|optimiz|secur)(?:e|es|s|ed|ing)?\b",
     re.I,
 )
 WEAK = re.compile(
@@ -74,3 +74,22 @@ def evidence(title, body, preview=False):
     if len(found) < 2 or len(set(found.values())) < 2:
         return None
     return "Responsibilities include " + " and ".join(list(found)[:3]).lower()
+
+
+def listing_evidence(body):
+    """Require at least one concrete responsibility on syndicated adverts."""
+    for part in re.split(r"[.!?;\n•]", body):
+        if WEAK.search(part):
+            continue
+        for action in ACTION.finditer(part):
+            fragment = part[action.start() : action.end() + 105]
+            for name, pattern in TASKS.items():
+                if re.search(r"\b" + pattern + r"\b", fragment, re.I):
+                    return name
+            if re.search(
+                r"\b(?:entra id|active directory|azure ad|rbac|conditional access|iam systems?|iam solutions?|pam solutions?|identity services|access controls?|identityiq|pim|privileged credentials|access rights|iam processes|user access|iam tools?|pam platform|identity and access|identity management)\b",
+                fragment,
+                re.I,
+            ):
+                return "Identity and access controls"
+    return None

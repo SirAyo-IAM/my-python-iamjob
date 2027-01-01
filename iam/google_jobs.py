@@ -14,12 +14,14 @@ from sources import british
 BOARD = "google:jobs"
 TERMS = (
     "CyberArk PAM",
-    "IAM engineer",
-    "SailPoint",
     "IAM analyst",
+    "SailPoint",
+    "IAM engineer",
     "privileged access management",
     "identity governance",
-    "identity operations",
+    "identity operations engineer",
+    "identity provisioning analyst",
+    "access governance analyst",
     "IDAM engineer",
     "Saviynt",
     "Okta IAM",
@@ -124,13 +126,31 @@ def parse(job, now):
 
     def rank(url):
         host = urlsplit(url).hostname
-        if host.endswith(("jobleads.com", "learn4good.com", "bebee.com")):
+        if host.endswith(
+            (
+                "jobleads.com",
+                "learn4good.com",
+                "bebee.com",
+                "trabajo.org",
+                "studysmarter.co.uk",
+            )
+        ):
             return 3
-        if allowed(url) or host.endswith(
-            (".greenhouse.io", ".ashbyhq.com", ".lever.co")
+        if host.endswith(
+            (
+                ".greenhouse.io",
+                ".ashbyhq.com",
+                ".lever.co",
+                ".myworkdayjobs.com",
+                ".smartrecruiters.com",
+                ".oraclecloud.com",
+            )
         ):
             return 0
-        return 1 if company.lower().split()[0] in host else 2
+        brand = company.lower().split()[0]
+        if len(brand) >= 3 and brand in host.split("."):
+            return 0
+        return 1 if allowed(url) else 2
 
     url = min(links, key=rank)
     ident = (
@@ -185,10 +205,14 @@ def collect_google(now):
     if not count:
         print("::warning::SerpApi quota reserved or unavailable.")
         return None
-    start = 0 if preview else (now.date().toordinal() * 3) % len(TERMS)
-    terms = [TERMS[(start + i) % len(TERMS)] for i in range(count)]
-    if not preview and count >= 3:
-        terms = list(dict.fromkeys([TERMS[0], TERMS[1]] + terms))[:count]
+    terms = TERMS[:count]
+    if not preview:
+        fixed = min(3, count - 1)
+        pool = TERMS[fixed:]
+        start = now.date().toordinal() * (count - fixed)
+        terms = TERMS[:fixed] + tuple(
+            pool[(start + i) % len(pool)] for i in range(count - fixed)
+        )
     rows = {}
     raw = completed = 0
     for term in terms:
@@ -234,31 +258,68 @@ def collect_google(now):
     return dict(total=raw, rows=list(rows.values())) if completed else None
 
 
-def cross_source(db, result, cutoff):
-    """Reconcile a syndication against the existing encrypted ledger."""
-
+def identity(x):
     def norm(s):
         return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
 
-    def identity(x):
-        name = re.sub(r" (ltd|plc|limited)$", "", norm(x["Employer"]))
-        return name, norm(x["Title"]), norm(x["Location"].split(",")[0])
+    name = re.sub(r" (ltd|plc|limited)$", "", norm(x["Employer"]))
+    name = {"fca": "financial conduct authority", "lorien resourcing": "lorien"}.get(
+        name, name
+    )
+    title = norm(x["Title"])
+    title = re.sub(r"\bidentity (?:and )?access management\b", "iam", title)
+    title = re.sub(
+        r"\b(?:iam engineer cyberark|cyberark pam engineer)\b",
+        "cyberark engineer",
+        title,
+    )
+    city = norm(x["Location"].split(",")[0]).removeprefix("greater ")
+    return name, title, city
 
+
+def cross_source(db, result, cutoff):
+    """Compare legacy reports too. Preserve different grades and contract types."""
     import json
 
-    google = result["Source"].startswith("Google Jobs")
+    name, title, city = identity(result)
     for ident, sent, record in db.execute(
         """SELECT id,sent,report FROM jobs WHERE (posted>=? OR sent>=?) AND report!='{}'
-        AND (? OR board=?) ORDER BY sent DESC""",
-        (cutoff, cutoff, google, BOARD),
+        AND status!='excluded' ORDER BY sent DESC""",
+        (cutoff, cutoff),
     ):
         old = json.loads(record)
-        if not (google or old.get("Source", "").startswith("Google Jobs")):
+        if not all(old.get(k) for k in ("Employer", "Title", "Location", "Employment")):
             continue
-        if identity(result) != identity(old):
+        org, role, place = identity(old)
+        if title != role:
             continue
-        a, b = (x["Employment"].split(" (")[0] for x in (result, old))
-        if a != b and "Unspecified" not in (a, b):
+        a, b = (x["Employment"] for x in (result, old))
+        if (
+            a != b
+            and "Unspecified" not in (a, b)
+            and not (
+                "Contract" in (a, b) and all(t.startswith("Contract") for t in (a, b))
+            )
+        ):
+            continue
+        same_text = bool(result.get("_text") and result["_text"] == old.get("_text"))
+        same_pay = result["Salary"] == old.get("Salary") and any(
+            c.isdigit() for c in result["Salary"]
+        )
+        same_skills = (
+            result["Skills"] == old.get("Skills") and result["Skills"].count(",") >= 3
+        )
+        if name != org:
+            if not (
+                same_text
+                and city == place
+                and result["Source"] == old.get("Source")
+                and result["Source"].startswith("Google Jobs")
+            ):
+                continue
+        if city != place and not (same_pay and same_skills):
+            continue
+        if not any(x.get("Date basis") for x in (result, old)) and not same_text:
             continue
         return ident, sent
     return None

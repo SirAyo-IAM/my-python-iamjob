@@ -1,14 +1,15 @@
+import hashlib
 import html
 import json
 import re
 import sqlite3
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pandas as pd
 
 from matching import classify, score, verify
 from sources import recent
-from relevance import evidence
+from relevance import evidence, listing_evidence
 
 
 def connect(path):
@@ -51,7 +52,11 @@ def analyse(db, feeds, now, profile):
     summaries = set()
     pending = []
     db.execute("UPDATE jobs SET status='outside window' WHERE posted<?", (cut,))
-    for key, data in feeds.items():
+    watch = "web:www.itjobswatch.co.uk"
+    # Prefer full vacancy records to syndications and search-page snippets.
+    priority = {"google:jobs": 1, watch: 2}
+    for key in sorted(feeds, key=lambda k: priority.get(k, 0)):
+        data = feeds[key]
         if "error" in data:
             stats["failed"] += 1
             continue
@@ -71,6 +76,13 @@ def analyse(db, feeds, now, profile):
             if not cat:
                 continue
             basis = evidence(r["title"], r["body"], key == "web:www.itjobswatch.co.uk")
+            if key in priority and basis:
+                basis = listing_evidence(r["body"])
+                if re.search(
+                    r"(?i)\b(?:no longer accepting applications|applications (?:are |have )?closed|vacancy has expired|position has been filled)\b",
+                    r["body"],
+                ):
+                    basis = None
             if not basis:
                 stats["insufficient_focus"] += 1
                 continue
@@ -97,6 +109,13 @@ def analyse(db, feeds, now, profile):
                 summaries.add(sig)
             result = score(r, cat, profile)
             result["Identity focus"] = basis
+            text = re.sub(r"\W+", " ", r["body"].casefold()).strip()
+            if len(text) >= 180:
+                result["_text"] = hashlib.sha256(text.encode()).hexdigest()
+            if key == watch:
+                result["Date basis"] = (
+                    "IT Jobs Watch listing date. Original publication date unconfirmed."
+                )
             if key == "google:jobs":
                 result["Date basis"] = (
                     "Approximate UK date from Google Jobs ("
@@ -142,26 +161,30 @@ def analyse(db, feeds, now, profile):
             repeat = bool(
                 previous and not previous[2] and result["Posted"] > max(previous[:2])
             )
-            if (
-                key == "google:jobs"
-                and previous
-                and old
-                and (
-                    old[0] == key + ":" + r["ref"]
-                    or result["Posted"]
-                    <= str((date.fromisoformat(previous[1]) + timedelta(days=1)))
-                )
-            ):
-                # An unchanged card's rounded age can move by a day between runs.
+            if key in priority:
+                # Rounded ages and index refreshes cannot establish a repost.
                 repeat = False
+            if old and old[1] and not repeat:
+                stats["duplicate"] += 1
+                db.execute(
+                    "UPDATE jobs SET last_seen=?,status='active' WHERE id=?",
+                    (ts, ident),
+                )
+                found.setdefault(ident, result)
+                continue
             if repeat:
                 result["Earlier posting"] = previous[0]
                 result["First reported"] = previous[1]
-            elif not previous and r.get("prior_post") and r["prior_post"] < cut:
+            elif (
+                key not in priority
+                and not previous
+                and r.get("prior_post")
+                and r["prior_post"] < cut
+            ):
                 result["Earlier posting"] = r["prior_post"]
             if ident in found:
                 stats["duplicate"] += 1
-                if found[ident]["Posted"] >= result["Posted"]:
+                if key in priority or found[ident]["Posted"] >= result["Posted"]:
                     continue
             db.execute(
                 """INSERT INTO jobs VALUES(?,?,?,?,?,'active',?,NULL,?)
@@ -203,19 +226,21 @@ def render(stats, jobs, day):
         ("Excellent Matches", 80, 101),
         ("Good Matches", 60, 80),
         ("Other Relevant Opportunities", 0, 60),
+        ("Board listings – original date unconfirmed", 0, 101),
         ("Recently advertised again", 0, 101),
     ]:
         repeat = name == "Recently advertised again"
-        if repeat and not any("Earlier posting" in r for r in jobs.values()):
-            continue
-        body += '<h2 style="color:#006963">' + name + "</h2>"
+        board = name.startswith("Board listings")
         section = [
             r
             for r in jobs.values()
-            if lo <= r["Match"] < hi and ("Earlier posting" in r) == repeat
+            if lo <= r["Match"] < hi
+            and ("Earlier posting" in r) == repeat
+            and ("Date basis" in r) == board
         ]
         if not section:
-            body += "<p>None</p>"
+            continue
+        body += '<h2 style="color:#006963">' + name + "</h2>"
         for r in section:
             label = (
                 "Employer"
@@ -227,14 +252,32 @@ def render(stats, jobs, day):
                 if r.get("Source") == "IT Jobs Watch"
                 else "View vacancy and apply"
             )
-            body += f"<h3>{esc(r['Title'])} · {label} {esc(r['Employer'])} · {r['Match']}%</h3><table>"
+            rating = (
+                f"{r['Match']}%"
+                if r.get("Skills", "").count(",") >= 2
+                else "Limited skills detail"
+            )
+            body += f"<h3>{esc(r['Title'])} · {label} {esc(r['Employer'])} · {rating}</h3><table>"
             for k, v in r.items():
-                if k in ("Match", "Title", "Employer", "URL"):
+                if (
+                    k.startswith("_")
+                    or k in ("Points", "Match", "Title", "Employer", "URL")
+                    or v
+                    in (
+                        "Unspecified",
+                        "UK salary not identified",
+                        "Check advert",
+                        "Check requirements in advert",
+                    )
+                ):
                     continue
+                if board and k == "Posted":
+                    k = "Board date"
                 body += f'<tr><th align="left" valign="top">{esc(k)}</th><td style="padding:4px 12px">{esc(v)}</td></tr>'
             body += '</table><p><a href="' + esc(r["URL"]) + '">' + action + "</a></p>"
     body += "<h2>Search Statistics</h2>"
-    for k, v in stats.items():
+    for k in ("new", "relisted", "duplicate", "failed"):
+        v = stats.get(k, 0)
         body += f"<p>{esc(k.replace('_', ' ').title())} &nbsp; {esc(v)}</p>"
     return (
         subject,

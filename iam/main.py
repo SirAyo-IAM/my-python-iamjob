@@ -89,6 +89,15 @@ def daily():
         sum(r["Source"].startswith("Google Jobs") for r in jobs.values()),
         flush=True,
     )
+    print(
+        "Rejected for insufficient focus:",
+        stats["insufficient_focus"],
+        "duplicate observations:",
+        stats["duplicate"],
+        "pending with unconfirmed original date:",
+        sum("Date basis" in x for x in jobs.values()),
+        flush=True,
+    )
     if stats["failed"] == stats["boards"]:
         raise RuntimeError("No usable feeds")
     if not send:

@@ -162,3 +162,70 @@ class GoogleJobs(unittest.TestCase):
             self.assertTrue(
                 all(c.kwargs["allow_redirects"] == False for c in get.call_args_list)
             )
+
+    def test_board_quality(self):
+        item = parse(self.job, self.now)
+        for body in (
+            "Great opportunity. CyberArk.",
+            "Support CyberArk. Applications are closed.",
+            "Experience with CyberArk preferred.",
+        ):
+            self.assertFalse(self.run_feed([item | dict(body=body)])[1])
+        stats, jobs = self.run_feed([item])
+        body = render(stats, jobs, self.now.date())[1]
+        self.assertIn("Board date", body)
+        self.assertIn("Limited skills detail", body)
+        self.assertNotIn("%</h3>", body)
+        self.assertNotIn("Good Matches", body)
+
+    def test_alias_multisite(self):
+        item = parse(self.job, self.now) | dict(
+            title="IAM Security Engineer",
+            company="FCA",
+            location="Greater London",
+            body="Manage access reviews using Entra ID, Saviynt, Delinea and AWS. £53,800 to £75,000.",
+        )
+        other = item | dict(
+            ref="two", company="Financial Conduct Authority", location="Edinburgh"
+        )
+        stats, jobs = self.run_feed([item, other])
+        self.assertEqual(len(jobs), 1)
+        deliver(Mock(send=Mock(return_value="ok")), self.db, "2026-12-29", stats, jobs)
+        self.assertFalse(
+            self.run_feed([other | dict(location="United Kingdom", ref="three")])[1]
+        )
+        for change in (
+            dict(title="Lead IAM Security Engineer"),
+            dict(employment="Permanent"),
+            dict(pay="£96,000"),
+        ):
+            with self.subTest(change=change):
+                self.assertTrue(
+                    self.run_feed([other | dict(ref=str(change)) | change])[1]
+                )
+
+    def test_board_date_cannot_trigger_repeat(self):
+        item = parse(self.job, self.now)
+        stats, jobs = self.run_feed([item])
+        deliver(Mock(send=Mock(return_value="ok")), self.db, "2026-12-29", stats, jobs)
+        self.now = datetime(2027, 1, 1, 12, tzinfo=UK)
+        mirror = item | dict(
+            ref="changed", posted="2027-01-01", title="IAM Engineer (CyberArk)"
+        )
+        self.assertFalse(self.run_feed([mirror])[1])
+        self.assertEqual(
+            self.db.execute("SELECT posted FROM jobs").fetchone()[0], item["posted"]
+        )
+        self.assertTrue(
+            self.run_feed([mirror | dict(location="Belfast", ref="belfast")])[1]
+        )
+
+    def test_prefer_employer_apply_link(self):
+        options = [
+            {"link": "https://www.totaljobs.com/job/123"},
+            {"link": "https://example.wd5.myworkdayjobs.com/jobs/123"},
+        ]
+        self.assertEqual(
+            parse(self.job | dict(apply_options=options), self.now)["url"],
+            options[1]["link"],
+        )
