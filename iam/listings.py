@@ -23,6 +23,7 @@ from providers import (
     microdata,
     queries,
 )
+from employers import PORTALS, portal_links
 from sources import Client, british, plain, recent
 
 WATCH = "www.itjobswatch.co.uk"
@@ -98,6 +99,7 @@ def allowed(url):
         and (
             u.hostname in HOST_NAMES
             or u.hostname in HOSTS
+            or u.hostname in PORTALS
             or re.fullmatch(r"[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com", u.hostname or "")
             is not None
         )
@@ -373,6 +375,11 @@ def scan_host(host, links, now, deadline=None, archive=None):
     # Restrict each host to one serial worker with its own robots and rate-limit state.
     if deadline is None:
         deadline = time.monotonic() + 520
+    if host in PORTALS:
+        try:
+            links.update(portal_links(client, host, deadline))
+        except Exception as exc:
+            print("::warning::Portal unavailable", host, type(exc).__name__)
     for path in SEARCHES.get(host, ()):
         if time.monotonic() > deadline or host in client.blocked:
             break
@@ -401,6 +408,10 @@ def scan_host(host, links, now, deadline=None, archive=None):
             )
             if item:
                 rows.append(item)
+            elif host in PORTALS and not any(
+                x.get("datePosted") for x in records(soup, host)
+            ):
+                print("Portal detail missing structured date", host, flush=True)
         except Exception:
             errors += 1
             if host in client.blocked or (host not in client.rules and not pages):
@@ -480,7 +491,7 @@ def extra(now):
         feeds["web:" + WATCH] = dict(error="Index unavailable")
     token = os.environ.pop("BRAVE_SEARCH_API_KEY", "")
     candidates = search_index(token)
-    for host in SEARCHES:
+    for host in (*SEARCHES, *PORTALS):
         candidates.setdefault(host, {})
     deadline = time.monotonic() + 520
     archives = {host: [] for host in candidates}

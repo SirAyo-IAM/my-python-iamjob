@@ -132,6 +132,7 @@ def verify(r):
 
 def validate_source(r):
     from listings import allowed
+    from employers import direct
 
     key = r["board"]
     if key == "google:jobs":
@@ -157,7 +158,7 @@ def validate_source(r):
                 )
             )
         ):
-            return "Advertiser"
+            return "Verified" if direct(u.hostname, r["company"]) else "Advertiser"
         return "Employer review"
     u = urlsplit(r["url"])
     if key not in BOARDS or u.scheme != "https" or u.username or not r["body"].strip():
